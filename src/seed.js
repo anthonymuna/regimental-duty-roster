@@ -7,11 +7,11 @@
   const ALL = [0, 1, 2, 3, 4, 5, 6];
   function create() {
     const posts = [
-      { id: 'gate', name: 'Moran Gate', slots: 3, days: ALL.slice(), allowBackToBack: false, composition: ['sgt', 'sgt', 'cpl'] },
-      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL.slice(), allowBackToBack: false, composition: ['sgt'] },
-      { id: 'csoc', name: 'CSOC', slots: 1, days: ALL.slice(), allowBackToBack: false, composition: [] },
-      { id: 'dc', name: 'DC/CCTV', slots: 1, days: ALL.slice(), allowBackToBack: true, composition: [] },
-      { id: 'forensic', name: 'Forensic', slots: 1, days: [1, 2, 3, 4, 5], allowBackToBack: false, composition: [] }
+      { id: 'gate', name: 'Moran Gate', slots: 3, days: ALL.slice(), allowBackToBack: false, twentyFourHour: true, composition: ['sgt', 'sgt', 'cpl'] },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL.slice(), allowBackToBack: false, twentyFourHour: true, composition: ['sgt'] },
+      { id: 'csoc', name: 'CSOC', slots: 1, days: ALL.slice(), allowBackToBack: false, twentyFourHour: true, composition: [] },
+      { id: 'dc', name: 'DC/CCTV', slots: 1, days: ALL.slice(), allowBackToBack: false, twentyFourHour: true, composition: [] },
+      { id: 'forensic', name: 'Forensic', slots: 1, days: [1, 2, 3, 4, 5], allowBackToBack: false, twentyFourHour: false, composition: [] }
     ];
     // [id, svc, rank, name, posts, active]
     const G = 'gate', A = 'admin', C = 'csoc', D = 'dc', F = 'forensic';
@@ -47,7 +47,7 @@
       { id: 's1', personId: 'kirui', type: 'Off', from: '2026-11-30', to: '2026-12-06', note: 'Off this week' },
       { id: 's2', personId: 'luyai', type: 'Off', from: '2026-12-03', to: '2026-12-04', note: 'Thu & Fri off' }
     ];
-    // Duty actually done on Mon 30/11/26 (day before the first generated roster) for back-to-back checks
+    // Duty actually done on Mon 30/11/26 (day before the first generated roster). These are 24-hour posts, so those people are off on Tue 01/12.
     const history = {
       '2026-11-30': { gate: ['ndungu', 'ndegwa', 'odep'], admin: ['mbugua'], csoc: ['muna'], dc: ['murimi'] }
     };

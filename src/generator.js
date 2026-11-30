@@ -69,6 +69,8 @@
   function makeContext(input) {
     const S = Object.assign({}, DEFAULT_SETTINGS, input.settings || {});
     const dates = dateRange(input.startDate, input.endDate);
+    const postById = {};
+    (input.posts || []).forEach(p => { postById[p.id] = p; });
     const posts = (input.posts || []).filter(p => p.slots > 0);
     const personnel = input.personnel || [];
     const byId = {}; personnel.forEach(p => { byId[p.id] = p; });
@@ -88,7 +90,7 @@
     if (firstFri && lw.ids && (!lw.fri || lw.fri === addDays(firstFri, -7))) manualPrev = lw.ids.slice();
     const avail = {}; // date -> pid -> status|null
     dates.forEach(d => { avail[d] = {}; personnel.forEach(p => { avail[d][p.id] = statusOn(p.id, d, statuses); }); });
-    return { S, dates, dateSet: new Set(dates), posts, personnel, people, byId, statuses, histDay, firstFri, manualPrev, avail, pins: input.pins || {} };
+    return { S, dates, dateSet: new Set(dates), posts, postById, personnel, people, byId, statuses, histDay, firstFri, manualPrev, avail, pins: input.pins || {} };
   }
 
   function makeLookup(ctx, A) {
@@ -111,11 +113,69 @@
     return A;
   }
 
+  // Gate, Admin, CSOC and DC/CCTV are always 24-hour, even if saved data says otherwise.
+  // Forensic is always a day duty. Any other post is 24-hour only when flagged.
+  const TWENTY_FOUR_HOUR_POSTS = { gate: true, admin: true, csoc: true, dc: true };
+
+  function postIs24h(post) {
+    if (!post) return false;
+    if (post.id === 'forensic') return false;
+    if (TWENTY_FOUR_HOUR_POSTS[post.id]) return true;
+    return post.twentyFourHour === true;
+  }
+
+  function dutyIs24h(ctx, postRef) {
+    if (!postRef) return false;
+    return String(postRef).split('|').some(id => {
+      const post = ctx.postById && ctx.postById[id];
+      if (post) return postIs24h(post);
+      if (id === 'forensic') return false;
+      return !!TWENTY_FOUR_HOUR_POSTS[id];
+    });
+  }
+
+  // True when pid cannot take `post` on date d. A 24-hour duty on D blocks every post on D+1.
+  // Forensic does not: Forensic on D may be followed by Gate or Admin (or any other post) on D+1.
+  function restConflict(ctx, dutyOn, pid, d, post) {
+    if (dutyIs24h(ctx, dutyOn(pid, addDays(d, -1)))) return true;
+    if (post && postIs24h(post) && dutyOn(pid, addDays(d, 1))) return true;
+    return false;
+  }
+
+  function dutyOnAssignment(ctx, A, pid, d) {
+    if (ctx.dateSet.has(d)) {
+      const day = (A && A[d]) || {};
+      const hits = [];
+      Object.keys(day).forEach(postId => (day[postId] || []).forEach(x => { if (x === pid) hits.push(postId); }));
+      return hits.length ? hits.join('|') : null;
+    }
+    return (ctx.histDay[d] && ctx.histDay[d][pid]) || null;
+  }
+
+  function unfilledReason(ctx, dutyOn, d, post, assigned) {
+    const pool = ctx.people.filter(p => (p.posts || []).includes(post.id));
+    if (!pool.length) return 'nobody in this post\'s pool is active';
+    let rest = 0, busy = 0, away = 0, free = 0;
+    pool.forEach(p => {
+      if (assigned.has(p.id)) { busy++; return; }
+      if (ctx.avail[d][p.id]) { away++; return; }
+      if (restConflict(ctx, dutyOn, p.id, d, post)) { rest++; return; }
+      free++;
+    });
+    if (free > 0) return 'no name was chosen';
+    const parts = [];
+    if (rest) parts.push(rest + ' blocked by the 24-hour rest rule');
+    if (busy) parts.push(busy + ' already on another post today');
+    if (away) parts.push(away + ' on leave, pass, sick off or off');
+    if (!parts.length) parts.push('no eligible person');
+    return 'cannot fill without breaking a rule (' + parts.join('; ') + ')';
+  }
+
   function b2bConflict(ctx, post, otherPostId) {
-    // otherPostId: post(s) held on adjacent day. Exempt only if same post and post allows back-to-back.
+    // Soft preference only. A 24-hour rest day is a hard rule and is never waived here.
     if (!otherPostId) return false;
     if (!ctx.S.avoidBackToBack) return false;
-    if (post && post.allowBackToBack && otherPostId === post.id) return false;
+    if (post && post.allowBackToBack && otherPostId === post.id && !postIs24h(post)) return false;
     return true;
   }
 
@@ -174,9 +234,10 @@
           const s = open[k];
           const cands = [];
           for (const p of ctx.people) {
-            if (dayOf[d][p.id]) continue;
+            if (dayOf[d][p.id]) continue; // already on a post this day
             if (!(p.posts || []).includes(s.post.id)) continue;
             if (ctx.avail[d][p.id]) continue;
+            if (restConflict(ctx, dutyOn, p.id, d, s.post)) continue; // 24-hour rest day
             cands.push({ p, c: cost(p, s.post, s.i, d) + rng() * noise + rng() * 0.01 });
           }
           const good = cands.filter(x => x.c < S.wBackToBack * 0.9).length;
@@ -207,12 +268,18 @@
 
     ctx.dates.forEach(d => {
       const day = A[d] || {};
+      const assigned = new Set();
+      ctx.posts.forEach(post => (day[post.id] || []).forEach(pid => { if (pid) assigned.add(pid); }));
       const seen = {};
       ctx.posts.forEach(post => {
         const arr = day[post.id];
         if (!postActiveOn(post, d)) { if (arr && arr.some(Boolean)) add('error', 'inactive', `${post.name} has no duty on ${label(d)}`, { date: d, postId: post.id }, S.wHard); return; }
         (arr || []).forEach((pid, i) => {
-          if (!pid) { add('warn', 'unfilled', `${label(d)}: ${post.name} slot ${i + 1} unfilled`, { date: d, postId: post.id, slot: i }, S.wUnfilled); return; }
+          if (!pid) {
+            const why = unfilledReason(ctx, L.dutyOn, d, post, assigned);
+            add('warn', 'unfilled', `${label(d)}: ${post.name} slot ${i + 1} left empty — ${why}`, { date: d, postId: post.id, slot: i }, S.wUnfilled);
+            return;
+          }
           const p = ctx.byId[pid];
           if (!p) { add('error', 'unknown', `${label(d)}: unknown person in ${post.name}`, { date: d, postId: post.id, slot: i }, S.wHard); return; }
           const c = counts[pid]; c.total++; c.posts[post.id] = (c.posts[post.id] || 0) + 1; c.dates.push(d);
@@ -225,8 +292,19 @@
           if (p.active === false) add('warn', 'inactive-person', `${label(d)}: ${name(pid)} is marked inactive`, { date: d, postId: post.id, slot: i, personId: pid }, 500);
           const comp = post.composition && post.composition[i];
           if (comp && comp !== 'any' && rankGroup(p.rank) !== comp) add('info', 'composition', `${label(d)}: ${post.name} slot ${i + 1} prefers ${GROUP_LABEL[comp] || comp}, has ${name(pid)}`, { date: d, postId: post.id, slot: i, personId: pid }, S.wComposition);
-          const prevPost = L.dutyOn(pid, addDays(d, -1));
-          if (b2bConflict(ctx, post, prevPost)) add('warn', 'backtoback', `${name(pid)} on duty two days running (${label(addDays(d, -1))} and ${label(d)})`, { date: d, postId: post.id, slot: i, personId: pid }, S.wBackToBack);
+          const prevDate = addDays(d, -1);
+          const prevPost = L.dutyOn(pid, prevDate);
+          if (dutyIs24h(ctx, prevPost)) {
+            const prevName = String(prevPost).split('|').map(id => (ctx.postById[id] && ctx.postById[id].name) || id).join(' and ');
+            add('error', 'rest24', `${name(pid)} did a 24-hour duty (${prevName}) on ${label(prevDate)} and must be off on ${label(d)} — not ${post.name}`, { date: d, postId: post.id, slot: i, personId: pid }, S.wHard);
+          } else if (b2bConflict(ctx, post, prevPost)) {
+            add('warn', 'backtoback', `${name(pid)} on duty two days running (${label(prevDate)} and ${label(d)})`, { date: d, postId: post.id, slot: i, personId: pid }, S.wBackToBack);
+          }
+          const nextDate = addDays(d, 1);
+          const nextPost = L.dutyOn(pid, nextDate);
+          if (postIs24h(post) && nextPost && !ctx.dateSet.has(nextDate)) {
+            add('error', 'rest24', `${name(pid)} is on 24-hour duty (${post.name}) on ${label(d)} but is also on duty on ${label(nextDate)} — the next day must be completely off`, { date: d, postId: post.id, slot: i, personId: pid }, S.wHard);
+          }
         });
       });
     });
@@ -269,6 +347,7 @@
   // local improvement: try replacing / swapping unpinned cells while the score improves
   function improve(ctx, A, maxPasses) {
     const isPinned = (d, postId, i) => !!(((ctx.pins[d] || {})[postId] || [])[i]);
+    const dutyOn = (pid, d) => dutyOnAssignment(ctx, A, pid, d);
     let cur = validateCtx(ctx, A);
     for (let pass = 0; pass < maxPasses; pass++) {
       let improved = false;
@@ -279,9 +358,10 @@
         for (const [post, i] of cells) {
           const onDuty = new Set(); Object.keys(day).forEach(k => day[k].forEach(x => x && onDuty.add(x)));
           const orig = day[post.id][i];
-          // replace with someone off duty that day
+          // replace with someone off duty that day, and not owed a 24-hour rest day
           for (const p of ctx.people) {
             if (p.id === orig || onDuty.has(p.id) || !(p.posts || []).includes(post.id) || ctx.avail[d][p.id]) continue;
+            if (restConflict(ctx, dutyOn, p.id, d, post)) continue;
             day[post.id][i] = p.id;
             const v = validateCtx(ctx, A);
             if (v.score < cur.score - 1e-9) { cur = v; improved = true; onDuty.delete(orig); onDuty.add(p.id); break; }
@@ -295,6 +375,7 @@
             if (!a || !b) continue;
             const pa = ctx.byId[a], pb = ctx.byId[b];
             if (!(pa.posts || []).includes(post2.id) || !(pb.posts || []).includes(post.id)) continue;
+            if (restConflict(ctx, dutyOn, b, d, post) || restConflict(ctx, dutyOn, a, d, post2)) continue;
             day[post.id][i] = b; day[post2.id][j] = a;
             const v = validateCtx(ctx, A);
             if (v.score < cur.score - 1e-9) { cur = v; improved = true; break; }
@@ -330,6 +411,6 @@
     return Object.assign({ assignments: best.A }, best.v);
   }
 
-  return { generate, validate, makeContext, validateCtx, dateRange, addDays, dow, label, rankGroup, statusOn, postActiveOn, displayName, weekendStart, weekendDays,
-    RANKS, RANK_GROUP, GROUP_LABEL, STATUS_TYPES, DAY_NAMES, DEFAULT_SETTINGS };
+  return { generate, validate, makeContext, validateCtx, dateRange, addDays, dow, label, rankGroup, statusOn, postActiveOn, postIs24h, displayName, weekendStart, weekendDays,
+    RANKS, RANK_GROUP, GROUP_LABEL, STATUS_TYPES, DAY_NAMES, DEFAULT_SETTINGS, TWENTY_FOUR_HOUR_POSTS };
 });

@@ -28,7 +28,7 @@ td.cell select { width: 100%; min-width: 104px; font-size: 12px; padding: 1px; b
 td.cell.pinned select { background: #eaf2ff; border-color: #8fb0e0; font-weight: 600; }
 td.cell.error select { background: #fde4e1; border-color: #d0574b; }
 td.cell.warn select { background: #fff3cf; border-color: #d8b13b; }
-td.cell.unfilled select { background: #fff8e8; border-style: dashed; }
+td.cell.unfilled select { background: #ffe4c2; border: 2px dashed #c47b00; font-weight: 600; }
 td.na { background: #eceee9; color: #9aa196; text-align: center; }
 .pin { border: 0; background: none; padding: 0 2px; cursor: pointer; opacity: .25; font-size: 12px; }
 .pinned .pin { opacity: 1; }
@@ -52,6 +52,7 @@ table.small td, table.small th { font-size: 11px; text-align: center; }
 .post-card { background: #fff; border: 1px solid #d3d8cd; border-radius: 4px; padding: 8px 10px; margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .post-card label { display: inline-flex; gap: 4px; align-items: center; }
 #rules label { display: block; margin: 4px 0; }
+.rule-note { background: #fff; border: 1px solid #d3d8cd; border-left: 4px solid #2f4a2a; padding: 8px 10px; border-radius: 4px; color: #1f2a1f; }
 #toast { position: fixed; bottom: 18px; right: 18px; background: #2f4a2a; color: #fff; padding: 8px 14px; border-radius: 4px; opacity: 0; transition: opacity .3s; pointer-events: none; }
 #toast.show { opacity: 1; }
 #print-area { display: none; }

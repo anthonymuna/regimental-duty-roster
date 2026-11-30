@@ -1,7 +1,7 @@
 {
   "name": "duty-roster",
   "productName": "Regimental Duty Roster",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Lightweight regimental guard duty allocation (Gate, Admin Block, CSOC, DC/CCTV, Forensic)",
   "main": "main.js",
   "author": "Anthony Muna",

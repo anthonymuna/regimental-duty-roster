@@ -37,20 +37,67 @@ function run(title, data, pins) {
     if (d <= '2026-12-06') assert(!seen.has('kirui'), 'Kirui allocated while off');
     if (G.dow(d) === 0 || G.dow(d) === 6) assert(!day.forensic, 'forensic on weekend');
   }
-  assert.strictEqual(errors.length, 0, 'validate reported hard errors');
+  assert.strictEqual(errors.length, 0, 'validate reported hard errors: ' + errors.map(w => w.msg).join(' | '));
+  assertNo24hRestOrDouble(res, data);
   // determinism
   const again = G.generate(input);
   assert.deepStrictEqual(again.assignments, res.assignments, 'not deterministic');
   return res;
 }
 
+function postIs24h(data, postId) {
+  const post = data.posts.find(p => p.id === postId);
+  if (post) return G.postIs24h(post);
+  return postId === 'gate' || postId === 'admin' || postId === 'csoc' || postId === 'dc';
+}
+
+function assertNo24hRestOrDouble(res, data) {
+  const duty = {};
+  Object.keys(data.history || {}).forEach(d => {
+    duty[d] = {};
+    Object.keys(data.history[d] || {}).forEach(postId => (data.history[d][postId] || []).forEach(pid => { if (pid) duty[d][pid] = postId; }));
+  });
+  Object.keys(res.assignments).sort().forEach(d => {
+    duty[d] = {};
+    const seen = new Set();
+    data.posts.forEach(post => (res.assignments[d][post.id] || []).forEach(pid => {
+      if (!pid) return;
+      assert(!seen.has(pid), `two posts on ${d} for ${pid}`);
+      seen.add(pid);
+      const prev = G.addDays(d, -1);
+      const prevPost = duty[prev] && duty[prev][pid];
+      if (prevPost && String(prevPost).split('|').some(id => postIs24h(data, id))) {
+        assert.fail(`${pid} on ${post.id} ${d} after 24-hour ${prevPost} on ${prev}`);
+      }
+      duty[d][pid] = post.id;
+    }));
+  });
+  assert.strictEqual(res.warnings.filter(w => w.type === 'rest24').length, 0, 'rest24 flagged on a generated roster');
+  assert.strictEqual(res.warnings.filter(w => w.type === 'double').length, 0, 'double duty flagged on a generated roster');
+}
+
 const data = Seed.create();
+assert.deepStrictEqual(data.personnel.filter(p => p.posts.includes('csoc')).map(p => p.id).sort(), ['muna', 'mwakio', 'mwangi', 'odep', 'omondi', 'sang']);
+assert.deepStrictEqual(data.personnel.filter(p => p.posts.includes('dc')).map(p => p.id).sort(), ['bakari', 'kalawa', 'miano', 'murimi', 'njogu']);
+assert.deepStrictEqual(data.personnel.find(p => p.id === 'omondi').posts, ['csoc']);
+assert.deepStrictEqual(data.personnel.find(p => p.id === 'kalawa').posts, ['dc']);
+assert.deepStrictEqual(data.posts.find(p => p.id === 'gate').composition, ['sgt', 'sgt', 'cpl']);
+assert.deepStrictEqual(data.posts.find(p => p.id === 'admin').composition, ['sgt']);
+['gate', 'admin', 'csoc', 'dc'].forEach(id => assert.strictEqual(G.postIs24h(data.posts.find(p => p.id === id)), true, id));
+assert.strictEqual(G.postIs24h(data.posts.find(p => p.id === 'forensic')), false);
+
 const r1 = run('Auto-generate, no pins', data);
-assert.strictEqual(r1.warnings.filter(w => w.type === 'unfilled').length, 0, 'unfilled slots');
-// Weekend has 10 non-DC slots but only 8 people who did NOT work last weekend, so a couple of
-// Sat+Sun back-to-backs are the expected trade-off (soft rule) - none should occur on weekdays.
-r1.warnings.filter(w => w.type === 'backtoback').forEach(w => assert([0].includes(G.dow(w.date)), 'weekday back-to-back: ' + w.msg));
-assert.strictEqual(r1.weekendReport[0].notGiven.length, 0, 'someone lost Sat-Sun off');
+assert.strictEqual(r1.warnings.filter(w => w.type === 'unfilled').length, 0, 'unfilled slots: ' + r1.warnings.filter(w => w.type === 'unfilled').map(w => w.msg).join(' | '));
+// Saturday and Sunday cannot be the same people (24-hour rest), so a few last-weekend workers
+// stand one weekend day. Most of them still get Fri–Sun off.
+assert(r1.weekendReport[0].fullOff.length > r1.weekendReport[0].notGiven.length, 'weekend off was not preferred');
+// A 24-hour duty is never followed by another duty. A soft back-to-back warning, if any, is only after a day duty.
+r1.warnings.filter(w => w.type === 'backtoback').forEach(w => {
+  const prev = G.addDays(w.date, -1);
+  const prevPost = (data.history[prev] && Object.keys(data.history[prev]).find(postId => (data.history[prev][postId] || []).includes(w.personId)))
+    || (r1.assignments[prev] && Object.keys(r1.assignments[prev]).find(postId => (r1.assignments[prev][postId] || []).includes(w.personId)));
+  assert(prevPost && !postIs24h(data, prevPost), 'soft back-to-back after a 24-hour post: ' + w.msg);
+});
 
 // Anthony's fixed picks: Tue 01/12 as agreed, DC/CCTV and Forensic lists from t14u
 const pins = {
@@ -78,4 +125,135 @@ bad['2026-12-02'].csoc = ['kirui'];
 const v = G.validate(Object.assign({}, data, { startDate: '2026-12-01', endDate: '2026-12-08' }), bad);
 assert(v.warnings.some(w => w.type === 'unavailable'), 'unavailable not flagged');
 assert(v.warnings.some(w => w.type === 'ineligible'), 'ineligible not flagged');
+
+// ---- focused rule tests (small rosters) ----
+const fast = { iterations: 8, polishTop: 2, polishPasses: 2, noise: 0 };
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+function person(id, name, posts) { return { id, rank: 'Sgt', name, posts, active: true }; }
+
+function tiny(extra) {
+  return Object.assign({
+    startDate: '2026-12-01', endDate: '2026-12-02', seed: 1,
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS, twentyFourHour: true },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS, twentyFourHour: true },
+      { id: 'forensic', name: 'Forensic', slots: 1, days: [1, 2, 3, 4, 5], twentyFourHour: false }
+    ],
+    personnel: [person('a', 'Alpha', ['gate', 'admin', 'forensic']), person('b', 'Bravo', ['gate', 'admin'])],
+    statuses: [], history: {}, lastWeekend: { ids: [] }, settings: fast, pins: {}
+  }, extra || {});
+}
+
+// History: 24-hour DC on the day before the roster blocks every post, including Forensic.
+{
+  const input = tiny({
+    endDate: '2026-12-01',
+    personnel: [person('a', 'Alpha', ['gate', 'admin', 'forensic', 'dc'])],
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS },
+      { id: 'forensic', name: 'Forensic', slots: 1, days: [1, 2, 3, 4, 5] },
+      { id: 'dc', name: 'DC/CCTV', slots: 1, days: ALL_DAYS, allowBackToBack: true, twentyFourHour: false }
+    ],
+    history: { '2026-11-30': { dc: ['a'] } }
+  });
+  const res = G.generate(input);
+  assert.strictEqual(res.assignments['2026-12-01'].gate[0], null, 'gate filled the day after DC');
+  assert.strictEqual(res.assignments['2026-12-01'].forensic[0], null, 'forensic filled the day after DC');
+  assert.strictEqual(res.warnings.filter(w => w.level === 'error').length, 0, 'broke a rule instead of leaving the slot empty');
+  const empty = res.warnings.filter(w => w.type === 'unfilled');
+  assert(empty.length >= 2, 'missing unfilled flags');
+  empty.forEach(w => assert(/24-hour rest rule/i.test(w.msg), w.msg));
+}
+
+// Forensic on D may be followed by Gate or Admin on D+1, even if the post was flagged 24-hour by mistake.
+{
+  const input = tiny({
+    personnel: [person('a', 'Alpha', ['gate', 'admin', 'forensic'])],
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS, twentyFourHour: true },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS, twentyFourHour: true },
+      { id: 'forensic', name: 'Forensic', slots: 1, days: [1, 2, 3, 4, 5], twentyFourHour: true }
+    ],
+    pins: { '2026-12-01': { forensic: ['a'] } }
+  });
+  const res = G.generate(input);
+  assert.strictEqual(res.assignments['2026-12-01'].forensic[0], 'a');
+  const nextGate = res.assignments['2026-12-02'].gate[0];
+  const nextAdmin = res.assignments['2026-12-02'].admin[0];
+  assert(nextGate === 'a' || nextAdmin === 'a', 'Forensic was not followed by Gate or Admin');
+  assert(!(nextGate === 'a' && nextAdmin === 'a'), 'same person on two posts');
+  assert.strictEqual(res.warnings.filter(w => w.type === 'rest24').length, 0);
+}
+
+// Gate on D must not be followed by Forensic (or anything else) on D+1.
+{
+  const input = tiny({
+    personnel: [person('a', 'Alpha', ['gate', 'forensic'])],
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS },
+      { id: 'forensic', name: 'Forensic', slots: 1, days: [1, 2, 3, 4, 5], twentyFourHour: true }
+    ],
+    pins: { '2026-12-01': { gate: ['a'] } }
+  });
+  const res = G.generate(input);
+  assert.strictEqual(res.assignments['2026-12-02'].forensic[0], null, 'worked the day after Gate');
+  assert.strictEqual(res.assignments['2026-12-02'].gate[0], null, 'worked Gate again the next day');
+  const flagged = res.warnings.find(w => w.type === 'unfilled' && w.postId === 'forensic' && w.date === '2026-12-02');
+  assert(flagged && /24-hour rest rule/i.test(flagged.msg), flagged && flagged.msg);
+  assert.strictEqual(res.warnings.filter(w => w.level === 'error').length, 0);
+}
+
+// CSOC is 24-hour even when the saved post forgot the flag.
+{
+  const input = tiny({
+    personnel: [person('a', 'Alpha', ['csoc', 'gate'])],
+    posts: [
+      { id: 'csoc', name: 'CSOC', slots: 1, days: ALL_DAYS, allowBackToBack: true },
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS }
+    ]
+  });
+  const res = G.generate(input);
+  assert(res.assignments['2026-12-01'].csoc[0] === 'a' || res.assignments['2026-12-01'].gate[0] === 'a');
+  if (res.assignments['2026-12-01'].csoc[0] === 'a' || res.assignments['2026-12-01'].gate[0] === 'a') {
+    assert.strictEqual(res.assignments['2026-12-02'].csoc[0], null);
+    assert.strictEqual(res.assignments['2026-12-02'].gate[0], null);
+  }
+  assert(res.warnings.some(w => w.type === 'unfilled' && /cannot fill without breaking a rule/i.test(w.msg)));
+}
+
+// One person cannot hold Gate and Admin on the same day; the other slot is flagged.
+{
+  const input = tiny({
+    endDate: '2026-12-01',
+    personnel: [person('a', 'Alpha', ['gate', 'admin'])],
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS }
+    ]
+  });
+  const res = G.generate(input);
+  const ids = [res.assignments['2026-12-01'].gate[0], res.assignments['2026-12-01'].admin[0]].filter(Boolean);
+  assert.strictEqual(ids.length, 1, 'filled both posts with one person or filled neither');
+  assert.strictEqual(new Set(ids).size, ids.length);
+  const flagged = res.warnings.find(w => w.type === 'unfilled');
+  assert(flagged && /already on another post today/i.test(flagged.msg), flagged && flagged.msg);
+}
+
+// Manual edits that break the 24-hour rule or double-book a day are errors, not silent.
+{
+  const input = tiny({ personnel: [person('a', 'Alpha', ['gate', 'admin', 'forensic'])] });
+  const after24 = { '2026-12-01': { gate: ['a'], admin: [null], forensic: [null] }, '2026-12-02': { gate: [null], admin: ['a'], forensic: [null] } };
+  const v24 = G.validate(input, after24);
+  assert(v24.warnings.some(w => w.type === 'rest24' && w.level === 'error'), '24-hour rest not flagged');
+  const afterForensic = { '2026-12-01': { gate: [null], admin: [null], forensic: ['a'] }, '2026-12-02': { gate: ['a'], admin: [null], forensic: [null] } };
+  const vF = G.validate(input, afterForensic);
+  assert(!vF.warnings.some(w => w.type === 'rest24'), 'Forensic then Gate was treated as 24-hour rest');
+  const afterAdmin = { '2026-12-01': { gate: [null], admin: [null], forensic: ['a'] }, '2026-12-02': { gate: [null], admin: ['a'], forensic: [null] } };
+  const vA = G.validate(input, afterAdmin);
+  assert(!vA.warnings.some(w => w.type === 'rest24'), 'Forensic then Admin was treated as 24-hour rest');
+  const doubled = { '2026-12-01': { gate: ['a'], admin: ['a'], forensic: [null] }, '2026-12-02': { gate: [null], admin: [null], forensic: [null] } };
+  const vD = G.validate(input, doubled);
+  assert(vD.warnings.some(w => w.type === 'double' && w.level === 'error'), 'two posts the same day not flagged');
+}
+
 console.log('\nALL TESTS PASSED');

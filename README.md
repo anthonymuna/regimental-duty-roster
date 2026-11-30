@@ -6,10 +6,10 @@ and produces a fair roster that you can edit, print and export to CSV (Excel).
 
 ## Run on Windows (no install)
 
-**Option A – single file:** double-click `RegimentalDutyRoster-1.0.0-portable.exe`.
+**Option A – single file:** double-click `RegimentalDutyRoster-1.1.0-portable.exe`.
 It unpacks itself each time it starts, so the first window can take 5–10 seconds.
 
-**Option B – faster start:** unzip `RegimentalDutyRoster-1.0.0-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
+**Option B – faster start:** unzip `RegimentalDutyRoster-1.1.0-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
 folder and double-click `Regimental Duty Roster.exe`. Right-click it → *Send to → Desktop (create shortcut)* for a desktop icon.
 
 The app is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info → Run anyway** (once).
@@ -25,23 +25,31 @@ Your data is saved automatically to `%APPDATA%\Regimental Duty Roster\roster-dat
 3. **Last weekend** – tick who worked the previous weekend (Fri–Sun), or click *Tick from saved history*.
 4. **Roster** – choose From/To, click **Generate**.
    * Choosing a name in any cell **pins** it (📌, blue). Generate keeps pinned cells and fills the rest. Click 📌 to unpin.
-   * You can change any cell after generating. Red cells break a hard rule (on leave, two duties in a day, not in the post's pool);
-     amber cells are warnings (two days running). Hover a cell to see why.
+   * You can change any cell after generating. Red cells break a hard rule (on leave, two posts in one day, any duty the day after a 24-hour post, not in the post's pool).
+     Amber cells are warnings. A dashed cell was left empty because nobody could take it without breaking a rule; the warning list says why. Hover a cell to see the detail.
    * **Reshuffle** gives a different but equally fair roster. **Clear unpinned** empties everything except pins.
    * The right-hand panel shows duties per person, the fairness range per rank group, who got their weekend and all warnings.
    * **Save to history** when the roster is final, so next week's weekend-off and back-to-back checks know who worked.
    * **Export CSV** (opens in Excel) and **Print** (A4 landscape, with signature lines; choose "Microsoft Print to PDF" for a PDF).
-5. **Posts & rules** – rename posts, change slots per day, active days (Forensic is Mon–Fri), allow back-to-back
-   (DC/CCTV), rank preference per slot (Gate = `sgt,sgt,cpl`), add new posts. Rules: weekend = Fri–Sun (or Sat–Sun), avoid
-   two days running, and advanced weights.
+5. **Posts & rules** – rename posts, change slots per day, active days (Forensic is Mon–Fri), rank preference per slot
+   (Gate = `sgt,sgt,cpl`), add new posts. The rules note states the 24-hour rest day. Weekend = Fri–Sun (or Sat–Sun).
+   A separate soft option avoids two days running after a day duty such as Forensic.
 
 ## Allocation rules
 
-Hard rules (never broken by the generator): one duty per person per day; only people in a post's pool (CSOC pool,
-DC pool, Forensic list…); nobody on Leave/Pass/Sick Off/Off; no Forensic on Sat/Sun; pinned cells are kept.
+Hard rules (never broken by the generator):
+
+* **24-hour rest.** Moran Gate, Moran Admin Block, CSOC and DC/CCTV are 24-hour duties. Anyone allocated to one of them on day D is not allocated to any post on day D+1. The previous day is read from this roster and from saved history.
+* **Forensic is a day duty** (Monday–Friday only). Forensic on day D may be followed by Moran Gate or Moran Admin Block on day D+1.
+* One post per person per day.
+* Only people in a post's pool. CSOC: Muna, Mwakio, Sang, Odep, Mwangi and SSgt Omondi (Omondi is CSOC only). DC/CCTV: Murimi, Miano, Njogu, Bakari and SSgt Kalawa.
+* Nobody on Leave / Pass / Sick Off / Off.
+* Pinned cells are kept. A pin that breaks a hard rule is shown in red.
+* If nobody can fill a slot without breaking a hard rule, the slot is left empty and flagged with the reason. The generator does not break the rule to fill it.
 
 Soft rules (followed where staffing allows, otherwise reported as warnings):
-* no duty two days running (DC/CCTV may run consecutive days on the same post);
+
+* avoid a further duty the day after a day duty such as Forensic;
 * anyone who worked any day of last weekend gets Fri–Sun off; if not possible, at least Sat–Sun off;
 * duties balanced within each rank group (people with the fewest duties so far are chosen first);
 * Gate prefers 2 sergeant-level + 1 corporal-level, Admin Block a sergeant.

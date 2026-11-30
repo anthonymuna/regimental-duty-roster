@@ -26,6 +26,11 @@
     d = d || seed;
     ['personnel', 'posts', 'statuses'].forEach(k => { if (!Array.isArray(d[k])) d[k] = seed[k]; });
     d.history = d.history || {};
+    d.posts.forEach(p => {
+      if (p.id === 'forensic') p.twentyFourHour = false;
+      else if (G.TWENTY_FOUR_HOUR_POSTS[p.id]) p.twentyFourHour = true;
+      else if (typeof p.twentyFourHour !== 'boolean') p.twentyFourHour = false;
+    });
     d.lastWeekend = d.lastWeekend || { fri: null, ids: [] };
     d.settings = Object.assign({ weekendIncludesFriday: true, avoidBackToBack: true }, d.settings || {});
     d.current = Object.assign({ start: seed.current.start, end: seed.current.end, seed: 1, assignments: {}, pins: {} }, d.current || {});
@@ -327,14 +332,20 @@
       <label>Name <input type="text" data-f="name" value="${esc(p.name)}" style="width:160px"></label>
       <label>Slots/day <input type="number" data-f="slots" min="0" max="10" value="${p.slots}" style="width:55px"></label>
       <span>Days: ${[1, 2, 3, 4, 5, 6, 0].map(d => `<label><input type="checkbox" data-day="${d}"${(p.days || []).includes(d) ? ' checked' : ''}>${DAYS[d]}</label>`).join(' ')}</span>
-      <label title="e.g. DC/CCTV: the same person may do this post on consecutive days"><input type="checkbox" data-f="allowBackToBack"${p.allowBackToBack ? ' checked' : ''}> Back-to-back days allowed</label>
+      ${p.id === 'forensic'
+        ? '<span class="hint">Day duty — may do Moran Gate or Moran Admin Block the next day</span>'
+        : (G.TWENTY_FOUR_HOUR_POSTS[p.id]
+          ? '<span class="hint">24-hour duty — off every post the next day</span>'
+          : `<label title="24-hour duty: this person is off every post the next day"><input type="checkbox" data-f="twentyFourHour"${p.twentyFourHour ? ' checked' : ''}> 24-hour duty (next day off)</label>`)}
+      <label title="Soft preference for a day duty. A 24-hour duty always requires the next day off, even if this is ticked."><input type="checkbox" data-f="allowBackToBack"${p.allowBackToBack ? ' checked' : ''}> Back-to-back days allowed</label>
       <label>Rank preference per slot <input type="text" data-f="composition" value="${esc((p.composition || []).join(','))}" style="width:110px" placeholder="any"></label>
       <span class="hint">${state.personnel.filter(x => x.active !== false && (x.posts || []).includes(p.id)).length} eligible</span>
       <button class="danger" data-del="1">Delete post</button></div>`).join('');
     const S = state.settings;
     $('#rules').innerHTML = `
+      <p class="rule-note"><b>24-hour duties (hard rule).</b> Moran Gate, Moran Admin Block, CSOC and DC/CCTV are 24-hour. Anyone on one of these on day D is off <b>every</b> post on day D+1, including when day D is in saved history. Forensic is a day duty: the same person may do Forensic on day D and Moran Gate or Moran Admin Block on day D+1. Nobody is put on two posts the same day. If a slot cannot be filled without breaking a rule, it is left empty and marked.</p>
       <label><input type="checkbox" data-s="weekendIncludesFriday"${S.weekendIncludesFriday ? ' checked' : ''}> Weekend is Friday, Saturday and Sunday (untick for Saturday–Sunday only)</label>
-      <label><input type="checkbox" data-s="avoidBackToBack"${S.avoidBackToBack ? ' checked' : ''}> Avoid duty on two days running (except posts that allow it)</label>
+      <label><input type="checkbox" data-s="avoidBackToBack"${S.avoidBackToBack ? ' checked' : ''}> Also avoid two days running after a day duty such as Forensic (does not override the 24-hour rest day)</label>
       <details><summary>Advanced weights</summary>
       ${[['wFair', 'Fairness (per duty already held)'], ['wBackToBack', 'Back-to-back penalty'], ['wWeekendCore', 'Last-weekend worker on Sat/Sun'], ['wWeekendFri', 'Last-weekend worker on Fri'], ['wComposition', 'Rank preference not met'], ['iterations', 'Search attempts']].map(([k, l]) => `<label>${l} <input type="number" data-s="${k}" value="${S[k] != null ? S[k] : G.DEFAULT_SETTINGS[k]}" style="width:80px"></label>`).join('')}
       </details>`;
@@ -345,6 +356,7 @@
     if (t.dataset.day != null) { const d = +t.dataset.day; p.days = (p.days || []).filter(x => x !== d); if (t.checked) p.days.push(d); }
     else if (t.dataset.f === 'slots') p.slots = Math.max(0, parseInt(t.value, 10) || 0);
     else if (t.dataset.f === 'allowBackToBack') p.allowBackToBack = t.checked;
+    else if (t.dataset.f === 'twentyFourHour') p.twentyFourHour = t.checked;
     else if (t.dataset.f === 'composition') p.composition = t.value.split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
     else if (t.dataset.f === 'name') p.name = t.value.trim() || p.name;
     save();
