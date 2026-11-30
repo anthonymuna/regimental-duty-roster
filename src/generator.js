@@ -1,0 +1,335 @@
+/* Duty roster generator - shared by the app (browser) and node tests. No dependencies. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.RosterGen = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const DAY_MS = 86400000;
+  const RANKS = ['Pte', 'Spte', 'L/Cpl', 'Cpl', 'Sgt', 'SSgt', 'WO2', 'WO1', 'Lt', 'Capt'];
+  const RANK_GROUP = { 'Pte': 'pte', 'Spte': 'pte', 'L/Cpl': 'cpl', 'Cpl': 'cpl', 'Sgt': 'sgt', 'SSgt': 'sgt', 'WO2': 'sgt', 'WO1': 'sgt', 'Lt': 'offr', 'Capt': 'offr' };
+  const GROUP_LABEL = { sgt: 'Sergeant-level', cpl: 'Corporal-level', pte: 'Private-level', offr: 'Officer' };
+  const STATUS_TYPES = ['Leave', 'Pass', 'Sick Off', 'Off'];
+  const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  const DEFAULT_SETTINGS = {
+    weekendIncludesFriday: true, // weekend = Fri, Sat, Sun
+    avoidBackToBack: true,
+    iterations: 150,
+    polishTop: 3,
+    polishPasses: 4,
+    noise: 40,
+    wFair: 100,          // per duty already held in the period
+    wPostRepeat: 15,     // per duty already held on the same post
+    wBackToBack: 1000,
+    wWeekendCore: 1600,  // worked last weekend and on duty Sat/Sun
+    wWeekendFri: 450,    // worked last weekend and on duty Fri
+    wSecondWeekendDay: 250,
+    wComposition: 300,   // rank-group preference for a slot not met
+    wUnfilled: 5000,
+    wHard: 20000,
+    wSpread: 60          // final scoring: squared deviation from rank-group mean
+  };
+
+  // ---------- date helpers (ISO yyyy-mm-dd, UTC based) ----------
+  function parse(iso) { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); }
+  function fmt(t) { return new Date(t).toISOString().slice(0, 10); }
+  function addDays(iso, n) { return fmt(parse(iso) + n * DAY_MS); }
+  function dow(iso) { return new Date(parse(iso)).getUTCDay(); }
+  function dateRange(a, b) { const out = []; if (!a || !b) return out; for (let d = a; d <= b && out.length < 400; d = addDays(d, 1)) out.push(d); return out; }
+  function label(iso) { const [y, m, d] = iso.split('-'); return DAY_NAMES[dow(iso)] + ' ' + d + '/' + m + '/' + y.slice(2); }
+  function rankGroup(rank) { return RANK_GROUP[rank] || 'sgt'; }
+
+  function weekendStart(iso, S) { // returns the Friday (or Saturday if Fri not part of weekend) of the weekend containing iso, else null
+    const w = dow(iso);
+    if (w === 5) return S.weekendIncludesFriday ? iso : null;
+    if (w === 6) return addDays(iso, -1);
+    if (w === 0) return addDays(iso, -2);
+    return null;
+  }
+  function weekendDays(fri, S) { return S.weekendIncludesFriday ? [fri, addDays(fri, 1), addDays(fri, 2)] : [addDays(fri, 1), addDays(fri, 2)]; }
+  function isCore(iso) { const w = dow(iso); return w === 6 || w === 0; }
+
+  function postActiveOn(post, iso) { return !post.days || post.days.indexOf(dow(iso)) >= 0; }
+
+  function statusOn(pid, iso, statuses) {
+    for (const s of statuses || []) {
+      if (s.personId === pid && s.type && s.type !== 'Available' && s.from <= iso && iso <= (s.to || s.from)) return s.type;
+    }
+    return null;
+  }
+
+  function displayName(p) { if (!p) return ''; return (p.svc ? p.svc + ' ' : '') + p.rank + ' ' + p.name; }
+
+  // ---------- RNG ----------
+  function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+  // ---------- context ----------
+  function makeContext(input) {
+    const S = Object.assign({}, DEFAULT_SETTINGS, input.settings || {});
+    const dates = dateRange(input.startDate, input.endDate);
+    const posts = (input.posts || []).filter(p => p.slots > 0);
+    const personnel = input.personnel || [];
+    const byId = {}; personnel.forEach(p => { byId[p.id] = p; });
+    const people = personnel.filter(p => p.active !== false);
+    const statuses = input.statuses || [];
+    // history: { date: { postId: [pid,...] } } -> histDay[date][pid] = postId
+    const histDay = {};
+    const history = input.history || {};
+    Object.keys(history).forEach(d => {
+      histDay[d] = {};
+      Object.keys(history[d] || {}).forEach(pid => { (history[d][pid] || []).forEach(x => { if (x) histDay[d][x] = pid; }); });
+    });
+    let firstFri = null;
+    for (const d of dates) { const f = weekendStart(d, S); if (f) { firstFri = f; break; } }
+    const lw = input.lastWeekend || {};
+    let manualPrev = [];
+    if (firstFri && lw.ids && (!lw.fri || lw.fri === addDays(firstFri, -7))) manualPrev = lw.ids.slice();
+    const avail = {}; // date -> pid -> status|null
+    dates.forEach(d => { avail[d] = {}; personnel.forEach(p => { avail[d][p.id] = statusOn(p.id, d, statuses); }); });
+    return { S, dates, dateSet: new Set(dates), posts, personnel, people, byId, statuses, histDay, firstFri, manualPrev, avail, pins: input.pins || {} };
+  }
+
+  function makeLookup(ctx, A) {
+    // dayOf[date][pid] = postId for in-period dates from A
+    const dayOf = {};
+    ctx.dates.forEach(d => { dayOf[d] = {}; const day = A[d] || {}; Object.keys(day).forEach(pid => (day[pid] || []).forEach(x => { if (x) dayOf[d][x] = dayOf[d][x] ? dayOf[d][x] + '|' + pid : pid; })); });
+    function dutyOn(pid, d) { if (ctx.dateSet.has(d)) return dayOf[d][pid] || null; return (ctx.histDay[d] && ctx.histDay[d][pid]) || null; }
+    function prevWeekendWorkers(fri) {
+      const prevFri = addDays(fri, -7); const set = new Set();
+      weekendDays(prevFri, ctx.S).forEach(d => { ctx.personnel.forEach(p => { if (dutyOn(p.id, d)) set.add(p.id); }); });
+      if (fri === ctx.firstFri) ctx.manualPrev.forEach(id => set.add(id));
+      return set;
+    }
+    return { dayOf, dutyOn, prevWeekendWorkers };
+  }
+
+  function emptyAssignments(ctx) {
+    const A = {};
+    ctx.dates.forEach(d => { A[d] = {}; ctx.posts.forEach(post => { if (postActiveOn(post, d)) A[d][post.id] = new Array(post.slots).fill(null); }); });
+    return A;
+  }
+
+  function b2bConflict(ctx, post, otherPostId) {
+    // otherPostId: post(s) held on adjacent day. Exempt only if same post and post allows back-to-back.
+    if (!otherPostId) return false;
+    if (!ctx.S.avoidBackToBack) return false;
+    if (post && post.allowBackToBack && otherPostId === post.id) return false;
+    return true;
+  }
+
+  // ---------- one greedy pass ----------
+  function buildOnce(ctx, rng, noise) {
+    const S = ctx.S;
+    const A = emptyAssignments(ctx);
+    const count = {}, postCount = {}, wkCount = {};
+    ctx.personnel.forEach(p => { count[p.id] = 0; postCount[p.id] = {}; wkCount[p.id] = {}; });
+    const dayOf = {}; ctx.dates.forEach(d => { dayOf[d] = {}; });
+    const postById = {}; ctx.posts.forEach(p => { postById[p.id] = p; });
+
+    function place(d, postId, i, pid) {
+      A[d][postId][i] = pid; dayOf[d][pid] = postId; count[pid]++;
+      postCount[pid][postId] = (postCount[pid][postId] || 0) + 1;
+      const f = weekendStart(d, S); if (f) wkCount[pid][f] = (wkCount[pid][f] || 0) + 1;
+    }
+    // pins first
+    ctx.dates.forEach(d => ctx.posts.forEach(post => {
+      const arr = A[d][post.id]; if (!arr) return;
+      const pp = (ctx.pins[d] || {})[post.id] || [];
+      for (let i = 0; i < arr.length; i++) if (pp[i] && ctx.byId[pp[i]] && !dayOf[d][pp[i]]) place(d, post.id, i, pp[i]);
+    }));
+
+    function dutyOn(pid, d) { if (ctx.dateSet.has(d)) return dayOf[d][pid] || null; return (ctx.histDay[d] && ctx.histDay[d][pid]) || null; }
+    const prevCache = {};
+    function prevWorkers(fri) {
+      if (prevCache[fri]) return prevCache[fri];
+      const set = new Set();
+      weekendDays(addDays(fri, -7), S).forEach(d => ctx.personnel.forEach(p => { if (dutyOn(p.id, d)) set.add(p.id); }));
+      if (fri === ctx.firstFri) ctx.manualPrev.forEach(id => set.add(id));
+      prevCache[fri] = set; return set;
+    }
+
+    function cost(p, post, slotIdx, d) {
+      let c = S.wFair * count[p.id] + S.wPostRepeat * (postCount[p.id][post.id] || 0);
+      const prev = dutyOn(p.id, addDays(d, -1)), next = dutyOn(p.id, addDays(d, 1));
+      if (b2bConflict(ctx, post, prev)) c += S.wBackToBack;
+      if (b2bConflict(ctx, post, next)) c += S.wBackToBack;
+      const f = weekendStart(d, S);
+      if (f) {
+        if (prevWorkers(f).has(p.id)) c += isCore(d) ? S.wWeekendCore : S.wWeekendFri;
+        if (wkCount[p.id][f]) c += S.wSecondWeekendDay * wkCount[p.id][f];
+      }
+      const comp = post.composition && post.composition[slotIdx];
+      if (comp && comp !== 'any' && rankGroup(p.rank) !== comp) c += S.wComposition;
+      return c;
+    }
+
+    for (const d of ctx.dates) {
+      const open = [];
+      ctx.posts.forEach(post => { const arr = A[d][post.id]; if (arr) arr.forEach((x, i) => { if (!x) open.push({ post, i }); }); });
+      while (open.length) {
+        let best = null;
+        for (let k = 0; k < open.length; k++) {
+          const s = open[k];
+          const cands = [];
+          for (const p of ctx.people) {
+            if (dayOf[d][p.id]) continue;
+            if (!(p.posts || []).includes(s.post.id)) continue;
+            if (ctx.avail[d][p.id]) continue;
+            cands.push({ p, c: cost(p, s.post, s.i, d) + rng() * noise + rng() * 0.01 });
+          }
+          const good = cands.filter(x => x.c < S.wBackToBack * 0.9).length;
+          const key = good * 1000 + cands.length;
+          if (!best || key < best.key || (key === best.key && rng() < 0.5)) best = { k, s, cands, key };
+        }
+        open.splice(best.k, 1);
+        if (!best.cands.length) continue;
+        best.cands.sort((a, b) => a.c - b.c);
+        place(d, best.s.post.id, best.s.i, best.cands[0].p.id);
+      }
+    }
+    return A;
+  }
+
+  // ---------- validation (used for scoring and for manual edits) ----------
+  function validate(input, A) { return validateCtx(makeContext(input), A); }
+
+  function validateCtx(ctx, A) {
+    const S = ctx.S;
+    const L = makeLookup(ctx, A);
+    const warnings = [];
+    const postById = {}; ctx.posts.forEach(p => { postById[p.id] = p; });
+    let score = 0;
+    const counts = {}; ctx.personnel.forEach(p => { counts[p.id] = { total: 0, posts: {}, weekend: 0, dates: [] }; });
+    const name = id => displayName(ctx.byId[id]) || id;
+    const add = (level, type, msg, extra, w) => { warnings.push(Object.assign({ level, type, msg }, extra || {})); score += w || 0; };
+
+    ctx.dates.forEach(d => {
+      const day = A[d] || {};
+      const seen = {};
+      ctx.posts.forEach(post => {
+        const arr = day[post.id];
+        if (!postActiveOn(post, d)) { if (arr && arr.some(Boolean)) add('error', 'inactive', `${post.name} has no duty on ${label(d)}`, { date: d, postId: post.id }, S.wHard); return; }
+        (arr || []).forEach((pid, i) => {
+          if (!pid) { add('warn', 'unfilled', `${label(d)}: ${post.name} slot ${i + 1} unfilled`, { date: d, postId: post.id, slot: i }, S.wUnfilled); return; }
+          const p = ctx.byId[pid];
+          if (!p) { add('error', 'unknown', `${label(d)}: unknown person in ${post.name}`, { date: d, postId: post.id, slot: i }, S.wHard); return; }
+          const c = counts[pid]; c.total++; c.posts[post.id] = (c.posts[post.id] || 0) + 1; c.dates.push(d);
+          if (weekendStart(d, S)) c.weekend++;
+          if (seen[pid]) add('error', 'double', `${label(d)}: ${name(pid)} has two duties (${seen[pid]} and ${post.name})`, { date: d, postId: post.id, slot: i, personId: pid }, S.wHard);
+          seen[pid] = post.name;
+          const st = ctx.avail[d][pid];
+          if (st) add('error', 'unavailable', `${label(d)}: ${name(pid)} is on ${st}`, { date: d, postId: post.id, slot: i, personId: pid }, S.wHard);
+          if (!(p.posts || []).includes(post.id)) add('error', 'ineligible', `${label(d)}: ${name(pid)} is not in the ${post.name} pool`, { date: d, postId: post.id, slot: i, personId: pid }, S.wHard);
+          if (p.active === false) add('warn', 'inactive-person', `${label(d)}: ${name(pid)} is marked inactive`, { date: d, postId: post.id, slot: i, personId: pid }, 500);
+          const comp = post.composition && post.composition[i];
+          if (comp && comp !== 'any' && rankGroup(p.rank) !== comp) add('info', 'composition', `${label(d)}: ${post.name} slot ${i + 1} prefers ${GROUP_LABEL[comp] || comp}, has ${name(pid)}`, { date: d, postId: post.id, slot: i, personId: pid }, S.wComposition);
+          const prevPost = L.dutyOn(pid, addDays(d, -1));
+          if (b2bConflict(ctx, post, prevPost)) add('warn', 'backtoback', `${name(pid)} on duty two days running (${label(addDays(d, -1))} and ${label(d)})`, { date: d, postId: post.id, slot: i, personId: pid }, S.wBackToBack);
+        });
+      });
+    });
+
+    // weekends
+    const weekendReport = [];
+    const fris = []; ctx.dates.forEach(d => { const f = weekendStart(d, S); if (f && fris.indexOf(f) < 0) fris.push(f); });
+    fris.forEach(f => {
+      const prev = L.prevWeekendWorkers(f);
+      const rep = { fri: f, prevWorkers: [...prev], fullOff: [], coreOnly: [], notGiven: [] };
+      prev.forEach(pid => {
+        const p = ctx.byId[pid]; if (!p || p.active === false) return;
+        const days = weekendDays(f, S).filter(d => L.dutyOn(pid, d));
+        const core = days.filter(isCore);
+        if (!days.length) rep.fullOff.push(pid);
+        else if (!core.length) { rep.coreOnly.push(pid); add('info', 'weekend-fri', `${name(pid)} worked last weekend: has Sat–Sun off but is on duty ${days.map(label).join(', ')}`, { personId: pid, date: days[0] }, S.wWeekendFri); }
+        else { rep.notGiven.push(pid); add('warn', 'weekend', `${name(pid)} worked last weekend but is on duty ${days.map(label).join(', ')}`, { personId: pid, date: core[0] }, S.wWeekendCore * core.length + (days.length - core.length) * S.wWeekendFri); }
+      });
+      weekendReport.push(rep);
+    });
+
+    // fairness spread within rank group (people available most of the period and in at least one pool)
+    const groups = {};
+    ctx.people.forEach(p => {
+      if (!(p.posts || []).length) return;
+      const availDays = ctx.dates.filter(d => !ctx.avail[d][p.id]).length;
+      if (availDays < ctx.dates.length / 2) return;
+      const g = rankGroup(p.rank); (groups[g] = groups[g] || []).push(counts[p.id].total);
+    });
+    const fairness = {};
+    Object.keys(groups).forEach(g => {
+      const arr = groups[g]; const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
+      fairness[g] = { mean: Math.round(mean * 100) / 100, min: Math.min(...arr), max: Math.max(...arr) };
+      arr.forEach(x => { score += S.wSpread * (x - mean) * (x - mean); });
+    });
+
+    return { warnings, counts, score, weekendReport, fairness };
+  }
+
+  // local improvement: try replacing / swapping unpinned cells while the score improves
+  function improve(ctx, A, maxPasses) {
+    const isPinned = (d, postId, i) => !!(((ctx.pins[d] || {})[postId] || [])[i]);
+    let cur = validateCtx(ctx, A);
+    for (let pass = 0; pass < maxPasses; pass++) {
+      let improved = false;
+      for (const d of ctx.dates) {
+        const day = A[d];
+        const cells = [];
+        ctx.posts.forEach(post => (day[post.id] || []).forEach((x, i) => { if (!isPinned(d, post.id, i)) cells.push([post, i]); }));
+        for (const [post, i] of cells) {
+          const onDuty = new Set(); Object.keys(day).forEach(k => day[k].forEach(x => x && onDuty.add(x)));
+          const orig = day[post.id][i];
+          // replace with someone off duty that day
+          for (const p of ctx.people) {
+            if (p.id === orig || onDuty.has(p.id) || !(p.posts || []).includes(post.id) || ctx.avail[d][p.id]) continue;
+            day[post.id][i] = p.id;
+            const v = validateCtx(ctx, A);
+            if (v.score < cur.score - 1e-9) { cur = v; improved = true; onDuty.delete(orig); onDuty.add(p.id); break; }
+            day[post.id][i] = orig;
+          }
+          // swap with another unpinned cell on the same day
+          const a = day[post.id][i];
+          for (const [post2, j] of cells) {
+            if (post2 === post && j === i) continue;
+            const b = day[post2.id][j];
+            if (!a || !b) continue;
+            const pa = ctx.byId[a], pb = ctx.byId[b];
+            if (!(pa.posts || []).includes(post2.id) || !(pb.posts || []).includes(post.id)) continue;
+            day[post.id][i] = b; day[post2.id][j] = a;
+            const v = validateCtx(ctx, A);
+            if (v.score < cur.score - 1e-9) { cur = v; improved = true; break; }
+            day[post.id][i] = a; day[post2.id][j] = b;
+          }
+        }
+      }
+      if (!improved) break;
+    }
+    return cur;
+  }
+
+  function generate(input) {
+    const ctx = makeContext(input);
+    const S = ctx.S;
+    const seed = String(input.seed == null ? 1 : input.seed);
+    const iters = Math.max(1, S.iterations | 0);
+    // seed-dependent candidate order so 'Reshuffle' explores different equally-good rosters
+    const srng = mulberry32(hashStr('order:' + seed));
+    ctx.people = ctx.people.map(p => [srng(), p]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+    const results = [];
+    for (let it = 0; it < iters; it++) {
+      const rng = mulberry32(hashStr(seed + ':' + it));
+      const A = buildOnce(ctx, rng, it === 0 ? 0 : S.noise);
+      results.push({ A, v: validateCtx(ctx, A), it });
+    }
+    results.sort((x, y) => x.v.score - y.v.score || x.it - y.it);
+    let best = null;
+    for (const r of results.slice(0, S.polishTop)) {
+      r.v = improve(ctx, r.A, S.polishPasses);
+      if (!best || r.v.score < best.v.score) best = r;
+    }
+    return Object.assign({ assignments: best.A }, best.v);
+  }
+
+  return { generate, validate, makeContext, validateCtx, dateRange, addDays, dow, label, rankGroup, statusOn, postActiveOn, displayName, weekendStart, weekendDays,
+    RANKS, RANK_GROUP, GROUP_LABEL, STATUS_TYPES, DAY_NAMES, DEFAULT_SETTINGS };
+});

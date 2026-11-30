@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Regimental Duty Roster</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="no-print">
+  <h1>Regimental Duty Roster</h1>
+  <nav>
+    <button data-tab="roster" class="active">Roster</button>
+    <button data-tab="status">Availability</button>
+    <button data-tab="personnel">Personnel</button>
+    <button data-tab="weekend">Last weekend</button>
+    <button data-tab="posts">Posts &amp; rules</button>
+  </nav>
+</header>
+
+<main class="no-print">
+  <section id="tab-roster" class="tab active">
+    <div class="toolbar">
+      <label>From <input type="date" id="r-start"></label>
+      <label>To <input type="date" id="r-end"></label>
+      <label title="Change to get a different but equally fair roster">Seed <input type="number" id="r-seed" min="1" style="width:70px"></label>
+      <button id="btn-generate" class="primary">Generate</button>
+      <button id="btn-reshuffle" title="Generate again with the next seed">Reshuffle</button>
+      <button id="btn-clear-unpinned" title="Empty all cells that are not pinned">Clear unpinned</button>
+      <button id="btn-clear-all">Clear all</button>
+      <span class="sep"></span>
+      <button id="btn-history" title="Store this roster so next period's weekend and back-to-back checks use it">Save to history</button>
+      <button id="btn-csv">Export CSV</button>
+      <button id="btn-print">Print</button>
+    </div>
+    <p class="hint">Pick a name in any cell to fix it (📌 pinned). <b>Generate</b> keeps pinned cells and fills the rest. Click 📌 to unpin. Red = rule broken, amber = warning.</p>
+    <div class="roster-layout">
+      <div class="roster-wrap"><table id="roster-table" class="grid"></table></div>
+      <aside id="summary"></aside>
+    </div>
+  </section>
+
+  <section id="tab-status" class="tab">
+    <h2>Leave, pass, sick off &amp; off</h2>
+    <p class="hint">Everyone is <b>Available</b> unless they have an entry here covering the date. Unavailable people are never allocated.</p>
+    <div class="toolbar">
+      <select id="s-person"></select>
+      <select id="s-type"></select>
+      <label>From <input type="date" id="s-from"></label>
+      <label>To <input type="date" id="s-to"></label>
+      <input type="text" id="s-note" placeholder="Note (optional)">
+      <button id="btn-add-status" class="primary">Add</button>
+    </div>
+    <table id="status-table" class="list"></table>
+    <h3>Availability in the roster period</h3>
+    <div class="roster-wrap"><table id="avail-table" class="grid small"></table></div>
+  </section>
+
+  <section id="tab-personnel" class="tab">
+    <h2>Personnel</h2>
+    <p class="hint">Tick the posts each person can be put on. Untick <b>Active</b> to keep someone on file without allocating them.</p>
+    <div class="toolbar"><button id="btn-add-person" class="primary">+ Add person</button></div>
+    <table id="personnel-table" class="list"></table>
+  </section>
+
+  <section id="tab-weekend" class="tab">
+    <h2>Who worked last weekend</h2>
+    <p class="hint">Weekend = Friday, Saturday and Sunday. Anyone ticked here (or found on duty in saved history for that weekend) gets the full Fri–Sun off where staffing allows, otherwise at least Sat–Sun.</p>
+    <p id="wk-label"></p>
+    <div class="toolbar">
+      <button id="btn-wk-derive">Tick from saved history</button>
+      <button id="btn-wk-clear">Clear ticks</button>
+    </div>
+    <div id="wk-list" class="checks"></div>
+  </section>
+
+  <section id="tab-posts" class="tab">
+    <h2>Posts</h2>
+    <p class="hint">Who can stand each post is set by the post ticks on the Personnel tab. "Rank preference per slot" e.g. <code>sgt,sgt,cpl</code> (sgt / cpl / pte / any).</p>
+    <div class="toolbar"><button id="btn-add-post" class="primary">+ Add post</button></div>
+    <div id="posts-list"></div>
+    <h2>Rules</h2>
+    <div id="rules"></div>
+    <h2>Data</h2>
+    <div class="toolbar">
+      <button id="btn-export-json">Backup data (JSON)</button>
+      <button id="btn-import-json">Restore backup</button>
+      <button id="btn-reset" class="danger">Reset to starting data</button>
+    </div>
+    <p class="hint">Data file: <code id="data-path"></code></p>
+  </section>
+</main>
+
+<div id="print-area"></div>
+<div id="toast"></div>
+
+<script src="generator.js"></script>
+<script src="seed.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

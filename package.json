@@ -1,0 +1,52 @@
+{
+  "name": "duty-roster",
+  "productName": "Regimental Duty Roster",
+  "version": "1.0.0",
+  "description": "Lightweight regimental guard duty allocation (Gate, Admin Block, CSOC, DC/CCTV, Forensic)",
+  "main": "main.js",
+  "author": "Anthony Muna",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/test-generator.js",
+    "dist": "electron-builder --win portable --x64",
+    "pack:zip": "electron-packager . RegimentalDutyRoster --platform=win32 --arch=x64 --out=pack-out --overwrite --prune=true --ignore=^/test --ignore=^/pack-out"
+  },
+  "build": {
+    "appId": "ke.muna.dutyroster",
+    "productName": "Regimental Duty Roster",
+    "directories": {
+      "output": "release-out"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "RegimentalDutyRoster-${version}-portable.exe"
+    }
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}

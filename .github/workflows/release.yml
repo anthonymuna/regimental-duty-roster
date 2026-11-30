@@ -1,0 +1,49 @@
+name: Build Windows release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: Test roster generator
+        run: npm test
+
+      - name: Build portable exe
+        run: npx electron-builder --win portable --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Zip unpacked app
+        shell: pwsh
+        run: |
+          $ver = node -p "require('./package.json').version"
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Copy-Item -Recurse "release-out/win-unpacked" "release-out/RegimentalDutyRoster-win32-x64"
+          Compress-Archive -Path "release-out/RegimentalDutyRoster-win32-x64" -DestinationPath "release-out/RegimentalDutyRoster-$ver-win32-x64.zip"
+
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v${VER}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Regimental Duty Roster ${TAG}" --notes-file RELEASE_NOTES.md
+          fi
+          gh release upload "$TAG" "release-out/RegimentalDutyRoster-${VER}-portable.exe" "release-out/RegimentalDutyRoster-${VER}-win32-x64.zip" --clobber
