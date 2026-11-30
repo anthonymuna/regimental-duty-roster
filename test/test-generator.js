@@ -256,4 +256,157 @@ function tiny(extra) {
   assert(vD.warnings.some(w => w.type === 'double' && w.level === 'error'), 'two posts the same day not flagged');
 }
 
+// Equal totals when everyone can take the same day duty. 4 slots, 3 people -> 2, 1, 1.
+{
+  const input = tiny({
+    startDate: '2026-12-07', endDate: '2026-12-10',
+    posts: [{ id: 'watch', name: 'Watch', slots: 1, days: ALL_DAYS, twentyFourHour: false, allowBackToBack: true }],
+    personnel: [person('a', 'Alpha', ['watch']), person('b', 'Bravo', ['watch']), person('c', 'Charlie', ['watch'])],
+    settings: Object.assign({}, fast, { avoidBackToBack: false, weekendIncludesFriday: false, polishPasses: 4 })
+  });
+  const res = G.generate(input);
+  const totals = ['a', 'b', 'c'].map(id => res.counts[id].total);
+  assert.strictEqual(Math.max(...totals) - Math.min(...totals), 1, 'duty totals ' + totals.join(','));
+  assert.strictEqual(res.warnings.filter(w => w.level === 'error').length, 0);
+}
+
+// Recent history counts: the person who already stood three days gets none of the next three.
+{
+  const input = tiny({
+    startDate: '2026-12-07', endDate: '2026-12-09',
+    posts: [{ id: 'watch', name: 'Watch', slots: 1, days: ALL_DAYS, twentyFourHour: false, allowBackToBack: true }],
+    personnel: [person('a', 'Alpha', ['watch']), person('b', 'Bravo', ['watch']), person('c', 'Charlie', ['watch'])],
+    history: {
+      '2026-12-04': { watch: ['a'] },
+      '2026-12-05': { watch: ['a'] },
+      '2026-12-06': { watch: ['a'] }
+    },
+    settings: Object.assign({}, fast, { avoidBackToBack: false, weekendIncludesFriday: false })
+  });
+  const res = G.generate(input);
+  assert.strictEqual(res.counts.a.total, 0, 'loaded person was given more duties');
+  assert.strictEqual(res.counts.b.total + res.counts.c.total, 3);
+}
+
+// Prefer the post a person has done least.
+{
+  const input = tiny({
+    startDate: '2026-12-07', endDate: '2026-12-10',
+    posts: [
+      { id: 'desk', name: 'Desk', slots: 1, days: ALL_DAYS, twentyFourHour: false, allowBackToBack: true },
+      { id: 'patrol', name: 'Patrol', slots: 1, days: ALL_DAYS, twentyFourHour: false, allowBackToBack: true }
+    ],
+    personnel: [person('a', 'Alpha', ['desk', 'patrol'])],
+    history: {
+      '2026-12-01': { patrol: ['a'] },
+      '2026-12-02': { patrol: ['a'] },
+      '2026-12-03': { patrol: ['a'] }
+    },
+    settings: Object.assign({}, fast, { avoidBackToBack: false, weekendIncludesFriday: false, wFair: 0 })
+  });
+  const res = G.generate(input);
+  assert(res.counts.a.posts.desk > (res.counts.a.posts.patrol || 0), 'did not prefer the less-used post ' + JSON.stringify(res.counts.a.posts));
+}
+
+// A ticked person is kept off the weekend when someone else can stand it, and warned when they cannot.
+{
+  const posts = [{ id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS, twentyFourHour: true }];
+  const both = tiny({
+    startDate: '2026-12-05', endDate: '2026-12-05',
+    posts,
+    personnel: [person('a', 'Alpha', ['gate']), person('b', 'Bravo', ['gate'])],
+    lastWeekend: { fri: '2026-11-27', ids: ['b'] },
+    settings: fast
+  });
+  const covered = G.generate(both);
+  assert.notStrictEqual(covered.assignments['2026-12-05'].gate[0], 'b', 'ticked person used while someone else was free');
+  assert(!covered.warnings.some(w => w.type === 'weekend' && w.personId === 'b'), 'warned even though the ticked person was off');
+  const only = tiny({
+    startDate: '2026-12-05', endDate: '2026-12-05',
+    posts,
+    personnel: [person('b', 'Bravo', ['gate'])],
+    lastWeekend: { fri: '2026-11-27', ids: ['b'] },
+    settings: fast
+  });
+  const short = G.generate(only);
+  assert.strictEqual(short.assignments['2026-12-05'].gate[0], 'b');
+  assert(short.warnings.some(w => w.type === 'weekend' && /shortage/i.test(w.msg)), 'shortage warning missing');
+}
+
+// Each department has someone on Gate or Admin when that is possible.
+{
+  function member(id, name, dept) { return { id, rank: 'Sgt', name, posts: ['gate', 'admin'], active: true, department: dept }; }
+  const people = [member('a1', 'A1', 'Alpha'), member('a2', 'A2', 'Alpha'), member('b1', 'B1', 'Bravo'), member('b2', 'B2', 'Bravo'), member('x', 'Blank', '')];
+  const input = tiny({
+    startDate: '2026-12-01', endDate: '2026-12-02',
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS }
+    ],
+    personnel: people,
+    settings: fast
+  });
+  const res = G.generate(input);
+  for (const d of ['2026-12-01', '2026-12-02']) {
+    const ids = [res.assignments[d].gate[0], res.assignments[d].admin[0]].filter(Boolean);
+    const depts = new Set(ids.map(id => people.find(p => p.id === id).department).filter(Boolean));
+    assert(depts.has('Alpha') && depts.has('Bravo'), d + ' departments ' + [...depts].join(','));
+  }
+  assert.strictEqual(res.warnings.filter(w => w.type === 'department').length, 0);
+  assert(!res.warnings.some(w => w.type === 'department' && w.department === ''), 'blank department was required');
+}
+
+// If a department is all off, name that department and day instead of breaking another rule.
+{
+  const input = tiny({
+    endDate: '2026-12-01',
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS }
+    ],
+    personnel: [
+      { id: 'a1', rank: 'Sgt', name: 'Signals', posts: ['gate', 'admin'], active: true, department: 'Signals' },
+      { id: 'b1', rank: 'Sgt', name: 'Transport', posts: ['gate', 'admin'], active: true, department: 'Transport' }
+    ],
+    statuses: [{ id: 'off', personId: 'a1', type: 'Off', from: '2026-12-01', to: '2026-12-01' }],
+    settings: fast
+  });
+  const res = G.generate(input);
+  const hit = res.warnings.find(w => w.type === 'department' && w.department === 'Signals');
+  assert(hit && hit.date === '2026-12-01' && /Signals/.test(hit.msg), hit && hit.msg);
+  assert(!res.warnings.some(w => w.type === 'department' && w.department === 'Transport'), 'Transport was covered');
+  assert.strictEqual(res.warnings.filter(w => w.level === 'error').length, 0);
+}
+
+// v1.1.0 data keeps its people, history and current roster, gains saved rosters, and blank departments.
+{
+  const M = require('../src/migrate');
+  const old = {
+    version: 1,
+    personnel: [{ id: 'a', rank: 'Sgt', name: 'Alpha', posts: ['gate'] }],
+    posts: [{ id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS }],
+    statuses: [{ id: 's', personId: 'a', type: 'Leave', from: '2026-12-01', to: '2026-12-02', note: 'keep me' }],
+    history: { '2026-11-30': { gate: ['a'] } },
+    lastWeekend: { fri: '2026-11-27', ids: ['a'] },
+    settings: { weekendIncludesFriday: true },
+    current: { start: '2026-12-01', end: '2026-12-08', seed: 3, assignments: { '2026-12-01': { gate: ['a'] } }, pins: { '2026-12-01': { gate: ['a'] } } }
+  };
+  const copy = JSON.parse(JSON.stringify(old));
+  const migrated = M.migrate(copy);
+  assert.strictEqual(migrated.personnel[0].name, 'Alpha');
+  assert.strictEqual(migrated.personnel[0].department, '');
+  assert.strictEqual(migrated.statuses[0].note, 'keep me');
+  assert.deepStrictEqual(migrated.history['2026-11-30'].gate, ['a']);
+  assert.deepStrictEqual(migrated.current.assignments['2026-12-01'].gate, ['a']);
+  assert.deepStrictEqual(migrated.current.pins['2026-12-01'].gate, ['a']);
+  assert.strictEqual(migrated.lastWeekend.ids[0], 'a');
+  assert.strictEqual(migrated.savedRosters.length, 1);
+  assert.strictEqual(migrated.savedRosters[0].start, '2026-11-30');
+  const firstId = migrated.savedRosters[0].id;
+  M.archiveRoster(migrated, { start: '2026-12-01', end: '2026-12-02', assignments: { '2026-12-01': { gate: ['a'] }, '2026-12-02': { gate: ['b'] } } });
+  assert.strictEqual(migrated.savedRosters[0].id, firstId, 'older roster was replaced');
+  assert.strictEqual(migrated.savedRosters.length, 2);
+  assert.deepStrictEqual(migrated.history['2026-11-30'].gate, ['a']);
+}
+
 console.log('\nALL TESTS PASSED');

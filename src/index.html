@@ -11,11 +11,18 @@
   <h1>Regimental Duty Roster</h1>
   <nav>
     <button data-tab="roster" class="active">Roster</button>
+    <button data-tab="history">Previous rosters</button>
     <button data-tab="status">Availability</button>
     <button data-tab="personnel">Personnel</button>
     <button data-tab="weekend">Last weekend</button>
     <button data-tab="posts">Posts &amp; rules</button>
   </nav>
+  <div class="update-box">
+    <span id="app-version" class="ver">v1.2.0</span>
+    <span id="update-status"></span>
+    <button type="button" id="btn-check-updates">Check for updates</button>
+    <button type="button" id="btn-install-update" hidden>Install &amp; restart</button>
+  </div>
 </header>
 
 <main class="no-print">
@@ -29,14 +36,40 @@
       <button id="btn-clear-unpinned" title="Empty all cells that are not pinned">Clear unpinned</button>
       <button id="btn-clear-all">Clear all</button>
       <span class="sep"></span>
-      <button id="btn-history" title="Store this roster so the next period's 24-hour rest day and weekend checks use it">Save to history</button>
+      <button id="btn-history" title="Keep this roster in Previous rosters. Older rosters stay.">Save roster</button>
       <button id="btn-csv">Export CSV</button>
       <button id="btn-print">Print</button>
     </div>
     <p class="hint">Pick a name in any cell to fix it (📌 pinned). <b>Generate</b> keeps pinned cells and fills the rest. Click 📌 to unpin. Red = rule broken (two posts in one day, any duty the day after a 24-hour post, leave, or wrong pool). Amber = warning. A dashed cell was left empty because filling it would break a rule — the reason is in the warning list.</p>
+    <details class="weekend-panel" open>
+      <summary>Who was on duty last weekend</summary>
+      <p class="hint" id="wk-panel-label"></p>
+      <div class="toolbar">
+        <button type="button" id="btn-wk-panel-derive">Refill from saved history</button>
+        <button type="button" id="btn-wk-panel-clear">Clear ticks</button>
+      </div>
+      <div id="wk-panel" class="checks"></div>
+    </details>
     <div class="roster-layout">
       <div class="roster-wrap"><table id="roster-table" class="grid"></table></div>
       <aside id="summary"></aside>
+    </div>
+    <div id="duty-counts"></div>
+  </section>
+
+  <section id="tab-history" class="tab">
+    <h2>Previous rosters</h2>
+    <p class="hint">Each generated or saved roster is kept with its dates. Saving another one does not remove older rosters. Rule checks use the latest duties stored for each date.</p>
+    <div class="history-layout">
+      <div id="history-list"></div>
+      <div class="history-view">
+        <div class="toolbar">
+          <button type="button" id="btn-history-csv">Export CSV</button>
+          <button type="button" id="btn-history-print">Print</button>
+        </div>
+        <div class="roster-wrap"><table id="history-table" class="grid"></table></div>
+        <div id="history-counts"></div>
+      </div>
     </div>
   </section>
 
@@ -58,14 +91,15 @@
 
   <section id="tab-personnel" class="tab">
     <h2>Personnel</h2>
-    <p class="hint">Tick the posts each person can be put on. Untick <b>Active</b> to keep someone on file without allocating them.</p>
+    <p class="hint">Tick the posts each person can be put on. Untick <b>Active</b> to keep someone on file without allocating them. <b>Department</b> is optional free text; the list offers departments already used. Each day the roster tries to put at least one person from every department on Moran Gate or Moran Admin Block.</p>
+    <datalist id="dept-list"></datalist>
     <div class="toolbar"><button id="btn-add-person" class="primary">+ Add person</button></div>
     <table id="personnel-table" class="list"></table>
   </section>
 
   <section id="tab-weekend" class="tab">
     <h2>Who worked last weekend</h2>
-    <p class="hint">Weekend = Friday, Saturday and Sunday. Anyone ticked here (or found on duty in saved history for that weekend) gets the full Fri–Sun off where staffing allows, otherwise at least Sat–Sun.</p>
+    <p class="hint">The same ticks are on the Roster screen. Anyone ticked gets Fri–Sun off where there are enough other people. Anyone not ticked can be used on the weekend. A warning is shown if a ticked person still has to work a weekend day.</p>
     <p id="wk-label"></p>
     <div class="toolbar">
       <button id="btn-wk-derive">Tick from saved history</button>
@@ -96,6 +130,7 @@
 
 <script src="generator.js"></script>
 <script src="seed.js"></script>
+<script src="migrate.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

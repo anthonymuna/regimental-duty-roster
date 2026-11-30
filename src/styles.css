@@ -1,6 +1,10 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 13px/1.4 "Segoe UI", Tahoma, Arial, sans-serif; background: #f4f5f0; color: #1f2a1f; }
 header { background: #2f4a2a; color: #fff; display: flex; align-items: center; gap: 24px; padding: 0 16px; position: sticky; top: 0; z-index: 5; }
+.update-box { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.update-box .ver { opacity: .9; font-weight: 600; }
+#update-status { max-width: 240px; line-height: 1.3; }
+.update-box button { background: #f4f5f0; color: #1f2a1f; }
 header h1 { font-size: 16px; margin: 0; padding: 12px 0; letter-spacing: .5px; }
 nav button { background: none; border: 0; color: #d6e2cf; padding: 14px 14px; font-size: 13px; cursor: pointer; border-bottom: 3px solid transparent; }
 nav button.active, nav button:hover { color: #fff; border-bottom-color: #c9b458; }
@@ -71,4 +75,16 @@ table.small td, table.small th { font-size: 11px; text-align: center; }
 .counts td:first-child { white-space: nowrap; }
 .roster-layout { flex-wrap: wrap; }
 .roster-wrap { min-width: 600px; }
-@media (max-width: 1250px) { aside#summary { width: 100%; max-height: none; } }
+.weekend-panel { background: #fff; border: 1px solid #d3d8cd; border-radius: 4px; padding: 8px 10px; margin: 0 0 10px; }
+.weekend-panel summary { cursor: pointer; font-weight: 600; }
+#duty-counts, #history-counts { margin-top: 12px; }
+#duty-counts h3, #history-counts h3 { margin: 0 0 6px; }
+table.counts.full { background: #fff; border: 1px solid #d3d8cd; border-radius: 4px; }
+.history-layout { display: flex; gap: 12px; align-items: flex-start; }
+.history-view { flex: 1; min-width: 0; }
+#history-list { width: 260px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
+.history-item { text-align: left; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.history-item.active { border-color: #3d6b35; background: #e7f0e4; }
+.history-item span { color: #5b6658; font-size: 11px; font-weight: 400; }
+td.ro { background: #fff; }
+@media (max-width: 1250px) { aside#summary { width: 100%; max-height: none; } .history-layout { flex-wrap: wrap; } #history-list { width: 100%; } }

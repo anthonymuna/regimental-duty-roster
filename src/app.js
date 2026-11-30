@@ -7,7 +7,12 @@
     save: async (d) => localStorage.setItem('roster-data', JSON.stringify(d)),
     dataPath: async () => 'browser localStorage',
     saveFile: async ({ content, defaultName }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content])); a.download = defaultName; a.click(); return defaultName; },
-    openFile: async () => null
+    openFile: async () => null,
+    getVersion: async () => '1.2.0',
+    getUpdateStatus: async () => ({ state: 'idle', current: '1.2.0', message: '' }),
+    checkForUpdates: async () => ({ state: 'error', message: 'could not check for updates' }),
+    installUpdate: async () => ({ ok: false }),
+    onUpdateStatus: () => function () {}
   };
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,6 +20,7 @@
   const DAYS = G.DAY_NAMES;
   let state = null;
   let lastResult = null;
+  let historySelection = null;
 
   // ---------- persistence ----------
   let saveTimer = null;
@@ -23,9 +29,9 @@
 
   function normalise(d) {
     const seed = RosterSeed.create();
-    d = d || seed;
-    ['personnel', 'posts', 'statuses'].forEach(k => { if (!Array.isArray(d[k])) d[k] = seed[k]; });
-    d.history = d.history || {};
+    if (!d) d = JSON.parse(JSON.stringify(seed));
+    ['personnel', 'posts', 'statuses'].forEach(k => { if (!Array.isArray(d[k])) d[k] = JSON.parse(JSON.stringify(seed[k])); });
+    if (!d.history || typeof d.history !== 'object' || Array.isArray(d.history)) d.history = {};
     d.posts.forEach(p => {
       if (p.id === 'forensic') p.twentyFourHour = false;
       else if (G.TWENTY_FOUR_HOUR_POSTS[p.id]) p.twentyFourHour = true;
@@ -34,6 +40,7 @@
     d.lastWeekend = d.lastWeekend || { fri: null, ids: [] };
     d.settings = Object.assign({ weekendIncludesFriday: true, avoidBackToBack: true }, d.settings || {});
     d.current = Object.assign({ start: seed.current.start, end: seed.current.end, seed: 1, assignments: {}, pins: {} }, d.current || {});
+    RosterMigrate.migrate(d);
     return d;
   }
 
@@ -74,6 +81,58 @@
     P[d][postId][i] = pid || null;
     if (!P[d][postId].some(Boolean)) delete P[d][postId];
     if (!Object.keys(P[d]).length) delete P[d];
+  }
+  function hasDuty(A) {
+    return Object.keys(A || {}).some(d => Object.keys(A[d] || {}).some(p => (A[d][p] || []).some(Boolean)));
+  }
+  function rememberRoster(roster) {
+    if (!hasDuty(roster.assignments)) return false;
+    return RosterMigrate.archiveRoster(state, roster).archived;
+  }
+  function tally(assignments, start, end) {
+    const counts = {};
+    state.personnel.forEach(p => { counts[p.id] = { total: 0, posts: {} }; });
+    G.dateRange(start, end).forEach(d => {
+      const day = assignments[d] || {};
+      state.posts.forEach(post => (day[post.id] || []).forEach(pid => {
+        if (!pid || !counts[pid]) return;
+        counts[pid].total++;
+        counts[pid].posts[post.id] = (counts[pid].posts[post.id] || 0) + 1;
+      }));
+    });
+    return counts;
+  }
+  function countsTable(counts, prior) {
+    const posts = state.posts.filter(p => p.slots > 0);
+    let h = '<table class="counts full"><tr><th>Name</th><th>Total</th>' + (prior ? '<th title="Duties in the 14 days before this roster">Recent</th>' : '') + posts.map(p => `<th>${esc(p.name)}</th>`).join('') + '</tr>';
+    sortedPeople(state.personnel).forEach(p => {
+      const c = (counts && counts[p.id]) || { total: 0, posts: {} };
+      if (p.active === false && !c.total) return;
+      h += `<tr><td>${esc(shortName(p))}${p.active === false ? ' (inactive)' : ''}</td><td><b>${c.total}</b></td>` +
+        (prior ? `<td>${prior[p.id] || 0}</td>` : '') +
+        posts.map(po => `<td>${c.posts[po.id] || 0}</td>`).join('') + '</tr>';
+    });
+    return h + '</table>';
+  }
+  function readOnlyTable(A, start, end) {
+    const posts = state.posts.filter(p => p.slots > 0);
+    const dates = G.dateRange(start, end);
+    let h = '<thead><tr><th>Date</th>' + posts.map(p => `<th colspan="${p.slots}">${esc(p.name)}</th>`).join('') + '</tr></thead><tbody>';
+    dates.forEach(d => {
+      const w = G.dow(d);
+      h += `<tr class="${w === 5 || w === 6 || w === 0 ? 'weekend' : ''}"><td class="date">${esc(G.label(d))}</td>`;
+      posts.forEach(post => {
+        const arr = A[d] && A[d][post.id];
+        if (!arr) { h += `<td class="na" colspan="${post.slots}">no duty</td>`; return; }
+        for (let i = 0; i < post.slots; i++) {
+          const pid = arr[i];
+          const who = pid ? (person(pid) ? shortName(person(pid)) : pid) : '—';
+          h += `<td class="ro">${esc(who)}</td>`;
+        }
+      });
+      h += '</tr>';
+    });
+    return h + '</tbody>';
   }
   function firstWeekendFri() {
     for (const d of periodDates()) { const f = G.weekendStart(d, Object.assign({}, G.DEFAULT_SETTINGS, state.settings)); if (f) return f; }
@@ -119,6 +178,9 @@
     });
     $('#roster-table').innerHTML = h + '</tbody>';
     renderSummary(res);
+    const countsEl = $('#duty-counts');
+    if (countsEl) countsEl.innerHTML = '<h3>Duty count</h3>' + countsTable(res.counts, res.priorCount) + '<p class="hint">Total is this roster. Recent is the previous 14 days, which is included when balancing. Each person is steered toward the post they have done least.</p>';
+    renderWeekend();
   }
 
   $('#roster-table').addEventListener('change', (e) => {
@@ -168,11 +230,15 @@
   }
   function generate() {
     if (!readPeriod()) return;
+    ensureLastWeekend();
     const btn = $('#btn-generate'); btn.disabled = true; btn.textContent = 'Working…';
+    const previous = { start: state.current.start, end: state.current.end, assignments: JSON.parse(JSON.stringify(ensureGrid())) };
     setTimeout(() => {
       try {
+        if (hasDuty(previous.assignments)) rememberRoster(previous);
         const res = G.generate(input());
         state.current.assignments = res.assignments;
+        rememberRoster({ start: state.current.start, end: state.current.end, assignments: state.current.assignments });
         save(); renderRoster();
         const e = res.warnings.filter(w => w.level === 'error').length, w = res.warnings.filter(w => w.level === 'warn').length;
         toast(`Roster generated: ${e} errors, ${w} warnings`);
@@ -194,9 +260,10 @@
     state.current.assignments = {}; save(); renderRoster();
   });
   $('#btn-history').addEventListener('click', () => {
-    const A = ensureGrid();
-    Object.keys(A).forEach(d => { state.history[d] = JSON.parse(JSON.stringify(A[d])); });
-    save(); toast('Saved ' + Object.keys(A).length + ' days to history');
+    if (!readPeriod()) return;
+    const added = rememberRoster({ start: state.current.start, end: state.current.end, assignments: ensureGrid() });
+    save();
+    toast(added ? 'Saved. Older rosters were kept.' : 'This roster is already in Previous rosters.');
   });
 
   // CSV (grid layout, opens in Excel)
@@ -233,6 +300,39 @@
     $('#print-area').innerHTML = h;
     window.print();
   });
+  async function exportAssignments(A, start, end) {
+    const posts = state.posts.filter(p => p.slots > 0);
+    const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const head = ['Date', 'Day'];
+    posts.forEach(p => { for (let i = 0; i < p.slots; i++) head.push(p.slots > 1 ? `${p.name} ${i + 1}` : p.name); });
+    const rows = [head.map(q).join(',')];
+    G.dateRange(start, end).forEach(d => {
+      const [y, m, dd] = d.split('-');
+      const r = [`${dd}/${m}/${y}`, DAYS[G.dow(d)]];
+      posts.forEach(p => { for (let i = 0; i < p.slots; i++) r.push(A[d] && A[d][p.id] ? (A[d][p.id][i] ? name(A[d][p.id][i]) : '') : 'no duty'); });
+      rows.push(r.map(q).join(','));
+    });
+    const counts = tally(A, start, end);
+    rows.push(''); rows.push([q('Name'), q('Total duties')].concat(posts.map(p => q(p.name))).join(','));
+    sortedPeople(state.personnel).forEach(p => { const c = counts[p.id]; if (p.active === false && !c.total) return; rows.push([q(G.displayName(p)), c.total].concat(posts.map(po => c.posts[po.id] || 0)).join(',')); });
+    const f = await api.saveFile({ content: '\ufeff' + rows.join('\r\n'), defaultName: `duty-roster_${start}_to_${end}.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (f) toast('Saved ' + f);
+  }
+  function printAssignments(A, start, end) {
+    const posts = state.posts.filter(p => p.slots > 0);
+    const dates = G.dateRange(start, end);
+    if (!dates.length) return;
+    let h = `<h1>REGIMENTAL GUARD DUTY ROSTER</h1><p>${esc(G.label(dates[0]))} to ${esc(G.label(dates[dates.length - 1]))}</p><table><thead><tr><th>Date</th>${posts.map(p => `<th>${esc(p.name)}</th>`).join('')}</tr></thead><tbody>`;
+    dates.forEach(d => {
+      h += `<tr><td><b>${esc(G.label(d))}</b></td>` + posts.map(p => `<td>${A[d] && A[d][p.id] ? A[d][p.id].map(id => id ? esc(name(id)) : '—').join('<br>') : '<i>no duty</i>'}</td>`).join('') + '</tr>';
+    });
+    h += '</tbody></table><div class="sig"><span>Prepared by: ____________________</span><span>Approved by: ____________________</span><span>Date: ____________</span></div>';
+    $('#print-area').innerHTML = h;
+    window.print();
+  }
+  const histCsv = $('#btn-history-csv'), histPrint = $('#btn-history-print');
+  if (histCsv) histCsv.addEventListener('click', () => { const r = selectedRoster(); if (!r) return toast('Select a roster'); exportAssignments(r.assignments || {}, r.start, r.end); });
+  if (histPrint) histPrint.addEventListener('click', () => { const r = selectedRoster(); if (!r) return toast('Select a roster'); printAssignments(r.assignments || {}, r.start, r.end); });
 
   // ---------- availability ----------
   function renderStatus() {
@@ -265,11 +365,14 @@
   // ---------- personnel ----------
   function renderPersonnel() {
     const posts = state.posts;
-    let h = '<tr><th>Service No</th><th>Rank</th><th>Name</th><th>Active</th>' + posts.map(p => `<th>${esc(p.name)}</th>`).join('') + '<th></th></tr>';
+    const depts = [...new Set(state.personnel.map(p => (p.department || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const list = $('#dept-list'); if (list) list.innerHTML = depts.map(d => `<option value="${esc(d)}"></option>`).join('');
+    let h = '<tr><th>Service No</th><th>Rank</th><th>Name</th><th>Department</th><th>Active</th>' + posts.map(p => `<th>${esc(p.name)}</th>`).join('') + '<th></th></tr>';
     sortedPeople(state.personnel).forEach(p => {
       h += `<tr data-id="${esc(p.id)}"><td><input type="text" data-f="svc" value="${esc(p.svc || '')}" style="width:90px"></td>` +
         `<td><select data-f="rank">${G.RANKS.map(r => `<option${r === p.rank ? ' selected' : ''}>${r}</option>`).join('')}</select></td>` +
         `<td><input type="text" data-f="name" value="${esc(p.name)}"></td>` +
+        `<td><input type="text" data-f="department" list="dept-list" value="${esc(p.department || '')}" placeholder="Optional"></td>` +
         `<td><input type="checkbox" data-f="active"${p.active !== false ? ' checked' : ''}></td>` +
         posts.map(po => `<td><input type="checkbox" data-post="${esc(po.id)}"${(p.posts || []).includes(po.id) ? ' checked' : ''}></td>`).join('') +
         `<td><button class="danger" data-del="1">Remove</button></td></tr>`;
@@ -302,29 +405,60 @@
 
   // ---------- last weekend ----------
   function prevFri() { const f = firstWeekendFri(); return f ? G.addDays(f, -7) : null; }
-  function renderWeekend() {
-    const pf = prevFri();
-    if (!pf) { $('#wk-label').textContent = 'The roster period has no weekend.'; $('#wk-list').innerHTML = ''; return; }
-    const days = G.weekendDays(pf, Object.assign({}, G.DEFAULT_SETTINGS, state.settings));
-    const lw = state.lastWeekend;
-    const applies = !lw.fri || lw.fri === pf;
-    $('#wk-label').innerHTML = `Previous weekend for the roster starting ${esc(G.label(state.current.start))}: <b>${esc(days.map(G.label).join(', '))}</b>` + (applies ? '' : `<br><span style="color:#a3261c">Ticks below were saved for the weekend of ${esc(G.label(lw.fri))}; they don't apply to this period until you tick again.</span>`);
-    const ids = applies ? lw.ids : [];
-    $('#wk-list').innerHTML = sortedPeople(state.personnel.filter(p => p.active !== false || ids.includes(p.id))).map(p => `<label><input type="checkbox" value="${esc(p.id)}"${ids.includes(p.id) ? ' checked' : ''}> ${esc(G.displayName(p))}</label>`).join('');
+  function idsOnWeekend(fri) {
+    const S = Object.assign({}, G.DEFAULT_SETTINGS, state.settings);
+    const ids = new Set();
+    G.weekendDays(fri, S).forEach(d => Object.values(state.history[d] || {}).forEach(arr => (arr || []).forEach(id => { if (id) ids.add(id); })));
+    return [...ids];
   }
-  $('#wk-list').addEventListener('change', () => {
-    state.lastWeekend = { fri: prevFri(), ids: [...document.querySelectorAll('#wk-list input:checked')].map(i => i.value) };
+  function ensureLastWeekend() {
+    const pf = prevFri();
+    if (!pf) return null;
+    if (!state.lastWeekend || state.lastWeekend.fri !== pf || !Array.isArray(state.lastWeekend.ids)) {
+      state.lastWeekend = { fri: pf, ids: idsOnWeekend(pf), edited: false };
+      save();
+    }
+    return pf;
+  }
+  function weekendBox(ids) {
+    return sortedPeople(state.personnel).map(p => `<label><input type="checkbox" value="${esc(p.id)}"${ids.includes(p.id) ? ' checked' : ''}> ${esc(G.displayName(p))}${p.active === false ? ' (inactive)' : ''}</label>`).join('');
+  }
+  function renderWeekend() {
+    const pf = ensureLastWeekend();
+    const label = $('#wk-label'), panelLabel = $('#wk-panel-label'), list = $('#wk-list'), panel = $('#wk-panel');
+    if (!pf) {
+      if (label) label.textContent = 'The roster period has no weekend.';
+      if (panelLabel) panelLabel.textContent = 'The roster period has no weekend.';
+      if (list) list.innerHTML = '';
+      if (panel) panel.innerHTML = '';
+      return;
+    }
+    const days = G.weekendDays(pf, Object.assign({}, G.DEFAULT_SETTINGS, state.settings));
+    const text = `Previous weekend <b>${esc(days.map(G.label).join(', '))}</b>. Ticked people get Fri–Sun off where there are enough other people. Unticked people can work the weekend.`;
+    if (label) label.innerHTML = text;
+    if (panelLabel) panelLabel.innerHTML = text;
+    const html = weekendBox(state.lastWeekend.ids);
+    if (list) list.innerHTML = html;
+    if (panel) panel.innerHTML = html;
+  }
+  function setWeekendFrom(container) {
+    const pf = prevFri(); if (!pf || !container) return;
+    state.lastWeekend = { fri: pf, ids: [...container.querySelectorAll('input:checked')].map(i => i.value), edited: true };
     save(); renderWeekend();
-  });
-  $('#btn-wk-derive').addEventListener('click', () => {
+  }
+  function refillWeekend() {
     const pf = prevFri(); if (!pf) return;
-    const ids = new Set(state.lastWeekend.fri === pf ? state.lastWeekend.ids : []);
-    let n = 0;
-    G.weekendDays(pf, Object.assign({}, G.DEFAULT_SETTINGS, state.settings)).forEach(d => Object.values(state.history[d] || {}).forEach(arr => arr.forEach(id => { if (id && !ids.has(id)) { ids.add(id); n++; } })));
-    state.lastWeekend = { fri: pf, ids: [...ids] }; save(); renderWeekend();
-    toast(n ? `Added ${n} from saved history` : 'Nothing found in saved history for that weekend');
-  });
-  $('#btn-wk-clear').addEventListener('click', () => { state.lastWeekend = { fri: prevFri(), ids: [] }; save(); renderWeekend(); });
+    const ids = idsOnWeekend(pf);
+    state.lastWeekend = { fri: pf, ids, edited: true };
+    save(); renderWeekend();
+    toast(ids.length ? `Ticked ${ids.length} from saved history` : 'Nothing found in saved history for that weekend');
+  }
+  $('#wk-list').addEventListener('change', (e) => setWeekendFrom(e.currentTarget));
+  const wkPanel = $('#wk-panel'); if (wkPanel) wkPanel.addEventListener('change', (e) => setWeekendFrom(e.currentTarget));
+  $('#btn-wk-derive').addEventListener('click', refillWeekend);
+  const wkPanelDerive = $('#btn-wk-panel-derive'); if (wkPanelDerive) wkPanelDerive.addEventListener('click', refillWeekend);
+  $('#btn-wk-clear').addEventListener('click', () => { const pf = prevFri(); if (!pf) return; state.lastWeekend = { fri: pf, ids: [], edited: true }; save(); renderWeekend(); });
+  const wkPanelClear = $('#btn-wk-panel-clear'); if (wkPanelClear) wkPanelClear.addEventListener('click', () => { const pf = prevFri(); if (!pf) return; state.lastWeekend = { fri: pf, ids: [], edited: true }; save(); renderWeekend(); });
 
   // ---------- posts & rules ----------
   function renderPosts() {
@@ -343,7 +477,7 @@
       <button class="danger" data-del="1">Delete post</button></div>`).join('');
     const S = state.settings;
     $('#rules').innerHTML = `
-      <p class="rule-note"><b>24-hour duties (hard rule).</b> Moran Gate, Moran Admin Block, CSOC and DC/CCTV are 24-hour. Anyone on one of these on day D is off <b>every</b> post on day D+1, including when day D is in saved history. Forensic is a day duty: the same person may do Forensic on day D and Moran Gate or Moran Admin Block on day D+1. Nobody is put on two posts the same day. If a slot cannot be filled without breaking a rule, it is left empty and marked.</p>
+      <p class="rule-note"><b>24-hour duties (hard rule).</b> Moran Gate, Moran Admin Block, CSOC and DC/CCTV are 24-hour. Anyone on one of these on day D is off <b>every</b> post on day D+1, including when day D is in saved history. Forensic is a day duty: the same person may do Forensic on day D and Moran Gate or Moran Admin Block on day D+1. Nobody is put on two posts the same day. If a slot cannot be filled without breaking a rule, it is left empty and marked. Each day, where possible, at least one person from every department is on Moran Gate or Moran Admin Block. A blank department is ignored. If a department cannot be covered, that day is flagged by name.</p>
       <label><input type="checkbox" data-s="weekendIncludesFriday"${S.weekendIncludesFriday ? ' checked' : ''}> Weekend is Friday, Saturday and Sunday (untick for Saturday–Sunday only)</label>
       <label><input type="checkbox" data-s="avoidBackToBack"${S.avoidBackToBack ? ' checked' : ''}> Also avoid two days running after a day duty such as Forensic (does not override the 24-hour rest day)</label>
       <details><summary>Advanced weights</summary>
@@ -388,14 +522,68 @@
     state = normalise(null); save(); renderAll(); toast('Reset done');
   });
 
+  function selectedRoster() {
+    const list = state.savedRosters || [];
+    return list.find(r => r.id === historySelection) || null;
+  }
+  function renderHistory() {
+    const listEl = $('#history-list'); if (!listEl) return;
+    const list = (state.savedRosters || []).slice().sort((a, b) => String(b.start || '').localeCompare(String(a.start || '')) || String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
+    if (!historySelection || !list.some(r => r.id === historySelection)) historySelection = list.length ? list[0].id : null;
+    listEl.innerHTML = list.length ? list.map(r => `<button type="button" class="history-item${r.id === historySelection ? ' active' : ''}" data-id="${esc(r.id)}"><b>${esc(G.label(r.start))} – ${esc(G.label(r.end))}</b><span>${r.savedAt ? esc(String(r.savedAt).slice(0, 16).replace('T', ' ')) : 'From earlier data'}</span></button>`).join('') : '<p class="hint">No previous rosters yet. Generate a roster or click Save roster.</p>';
+    const roster = selectedRoster();
+    const table = $('#history-table'), counts = $('#history-counts');
+    if (!roster) { if (table) table.innerHTML = ''; if (counts) counts.innerHTML = ''; return; }
+    if (table) table.innerHTML = readOnlyTable(roster.assignments || {}, roster.start, roster.end);
+    if (counts) counts.innerHTML = '<h3>Duty count</h3>' + countsTable(tally(roster.assignments || {}, roster.start, roster.end));
+  }
+  const historyList = $('#history-list');
+  if (historyList) historyList.addEventListener('click', (e) => {
+    const btn = e.target.closest('.history-item'); if (!btn) return;
+    historySelection = btn.dataset.id; renderHistory();
+  });
+
   function renderAll() {
     const tab = document.querySelector('nav button.active').dataset.tab;
     if (tab === 'roster') renderRoster();
+    else if (tab === 'history') renderHistory();
     else if (tab === 'status') renderStatus();
     else if (tab === 'personnel') renderPersonnel();
     else if (tab === 'weekend') renderWeekend();
     else if (tab === 'posts') renderPosts();
   }
+
+  function showUpdateStatus(s) {
+    s = s || {};
+    const verEl = $('#app-version'), statusEl = $('#update-status'), checkBtn = $('#btn-check-updates'), installBtn = $('#btn-install-update');
+    const current = s.current || (verEl && verEl.dataset.version) || '';
+    if (verEl && current) verEl.textContent = 'v' + String(current).replace(/^v/i, '');
+    const text = {
+      idle: '',
+      checking: 'Checking for updates…',
+      'up-to-date': 'Up to date',
+      available: 'Update available ' + (s.latest || ''),
+      downloading: 'Downloading ' + (s.percent != null ? s.percent + '%' : '…'),
+      ready: 'Ready — restart to install',
+      error: s.message || 'could not check for updates'
+    }[s.state];
+    if (statusEl && text != null) statusEl.textContent = text;
+    if (checkBtn) checkBtn.disabled = s.state === 'checking' || s.state === 'downloading';
+    if (installBtn) installBtn.hidden = s.state !== 'ready';
+  }
+  const checkBtn = $('#btn-check-updates');
+  if (checkBtn) checkBtn.addEventListener('click', () => {
+    if (!api.checkForUpdates) return showUpdateStatus({ state: 'error', message: 'could not check for updates' });
+    api.checkForUpdates().then(showUpdateStatus).catch(() => showUpdateStatus({ state: 'error', message: 'could not check for updates' }));
+  });
+  const installBtn = $('#btn-install-update');
+  if (installBtn) installBtn.addEventListener('click', () => {
+    if (!api.installUpdate) return;
+    api.installUpdate().then(r => { if (r && r.message && !r.ok) toast(r.message); });
+  });
+  if (api.onUpdateStatus) api.onUpdateStatus(showUpdateStatus);
+  if (api.getVersion) api.getVersion().then(v => { const verEl = $('#app-version'); if (verEl && v) verEl.textContent = 'v' + String(v).replace(/^v/i, ''); }).catch(() => {});
+  if (api.getUpdateStatus) api.getUpdateStatus().then(s => { if (s && s.state && s.state !== 'idle') showUpdateStatus(s); }).catch(() => {});
 
   // headless smoke-test hook (used by ROSTER_SMOKE_TEST)
   window.__smoke = () => {
@@ -407,7 +595,12 @@
 
   api.load().then(d => {
     state = normalise(d);
-    if (!d) { state.current.assignments = G.generate(input()).assignments; save(); }
+    if (!d) {
+      const res = G.generate(input());
+      state.current.assignments = res.assignments;
+      rememberRoster({ start: state.current.start, end: state.current.end, assignments: res.assignments });
+      save();
+    }
     api.dataPath().then(p => { $('#data-path').textContent = p; });
     renderAll();
   });

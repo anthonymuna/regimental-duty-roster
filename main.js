@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { createUpdater } = require('./src/updates');
 
 const dataFile = () => path.join(app.getPath('userData'), 'roster-data.json');
 let win;
@@ -58,5 +59,14 @@ ipcMain.handle('file:open', async (e, { filters }) => {
   return fs.readFileSync(r.filePaths[0], 'utf8');
 });
 
-app.whenReady().then(createWindow);
+const updater = createUpdater(() => win);
+ipcMain.handle('update:version', () => app.getVersion());
+ipcMain.handle('update:status', () => updater.getStatus());
+ipcMain.handle('update:check', () => updater.checkForUpdates());
+ipcMain.handle('update:install', () => updater.installUpdate());
+
+app.whenReady().then(() => {
+  createWindow();
+  win.webContents.once('did-finish-load', () => { updater.checkForUpdates(); });
+});
 app.on('window-all-closed', () => app.quit());

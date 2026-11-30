@@ -27,8 +27,10 @@
     wSecondWeekendDay: 250,
     wComposition: 300,   // rank-group preference for a slot not met
     wUnfilled: 5000,
+    wDepartment: 3500,   // missing department on Gate or Admin that day
     wHard: 20000,
-    wSpread: 60          // final scoring: squared deviation from rank-group mean
+    wSpread: 60,         // final scoring: squared deviation from the shared duty total
+    historyWindowDays: 14 // earlier duties counted when balancing (previous fortnight)
   };
 
   // ---------- date helpers (ISO yyyy-mm-dd, UTC based) ----------
@@ -90,7 +92,23 @@
     if (firstFri && lw.ids && (!lw.fri || lw.fri === addDays(firstFri, -7))) manualPrev = lw.ids.slice();
     const avail = {}; // date -> pid -> status|null
     dates.forEach(d => { avail[d] = {}; personnel.forEach(p => { avail[d][p.id] = statusOn(p.id, d, statuses); }); });
-    return { S, dates, dateSet: new Set(dates), posts, postById, personnel, people, byId, statuses, histDay, firstFri, manualPrev, avail, pins: input.pins || {} };
+    const priorCount = {};
+    const priorPost = {};
+    personnel.forEach(p => { priorCount[p.id] = 0; priorPost[p.id] = {}; });
+    if (dates.length && S.historyWindowDays > 0) {
+      const from = addDays(dates[0], -S.historyWindowDays);
+      const until = addDays(dates[0], -1);
+      Object.keys(histDay).forEach(d => {
+        if (d < from || d > until) return;
+        Object.keys(histDay[d]).forEach(pid => {
+          if (priorCount[pid] == null) return;
+          priorCount[pid]++;
+          const postId = String(histDay[d][pid]).split('|')[0];
+          priorPost[pid][postId] = (priorPost[pid][postId] || 0) + 1;
+        });
+      });
+    }
+    return { S, dates, dateSet: new Set(dates), posts, postById, personnel, people, byId, statuses, histDay, firstFri, manualPrev, avail, pins: input.pins || {}, priorCount, priorPost };
   }
 
   function makeLookup(ctx, A) {
@@ -188,9 +206,18 @@
     const dayOf = {}; ctx.dates.forEach(d => { dayOf[d] = {}; });
     const postById = {}; ctx.posts.forEach(p => { postById[p.id] = p; });
 
+    const deptCovered = {};
+    function coverDept(d, postId, pid) {
+      if (postId !== 'gate' && postId !== 'admin') return;
+      const dept = String(((ctx.byId[pid] || {}).department) || '').trim();
+      if (!dept) return;
+      if (!deptCovered[d]) deptCovered[d] = new Set();
+      deptCovered[d].add(dept);
+    }
     function place(d, postId, i, pid) {
       A[d][postId][i] = pid; dayOf[d][pid] = postId; count[pid]++;
       postCount[pid][postId] = (postCount[pid][postId] || 0) + 1;
+      coverDept(d, postId, pid);
       const f = weekendStart(d, S); if (f) wkCount[pid][f] = (wkCount[pid][f] || 0) + 1;
     }
     // pins first
@@ -211,7 +238,13 @@
     }
 
     function cost(p, post, slotIdx, d) {
-      let c = S.wFair * count[p.id] + S.wPostRepeat * (postCount[p.id][post.id] || 0);
+      const carried = (ctx.priorCount[p.id] || 0) + count[p.id];
+      const postCarried = ((ctx.priorPost[p.id] || {})[post.id] || 0) + (postCount[p.id][post.id] || 0);
+      let c = S.wFair * carried + S.wPostRepeat * postCarried;
+      if (post.id === 'gate' || post.id === 'admin') {
+        const dept = String(p.department || '').trim();
+        if (dept && !(deptCovered[d] && deptCovered[d].has(dept))) c -= S.wDepartment;
+      }
       const prev = dutyOn(p.id, addDays(d, -1)), next = dutyOn(p.id, addDays(d, 1));
       if (b2bConflict(ctx, post, prev)) c += S.wBackToBack;
       if (b2bConflict(ctx, post, next)) c += S.wBackToBack;
@@ -307,6 +340,22 @@
           }
         });
       });
+      const regimentalOpen = ctx.posts.some(post => (post.id === 'gate' || post.id === 'admin') && postActiveOn(post, d));
+      if (regimentalOpen) {
+        const covered = new Set();
+        ctx.posts.forEach(post => {
+          if (post.id !== 'gate' && post.id !== 'admin') return;
+          ((day[post.id]) || []).forEach(pid => {
+            const dept = String(((ctx.byId[pid] || {}).department) || '').trim();
+            if (dept) covered.add(dept);
+          });
+        });
+        const depts = new Set();
+        ctx.people.forEach(p => { const dept = String(p.department || '').trim(); if (dept) depts.add(dept); });
+        depts.forEach(dept => {
+          if (!covered.has(dept)) add('warn', 'department', `${label(d)}: nobody from ${dept} is on Moran Gate or Moran Admin Block`, { date: d, department: dept }, S.wDepartment);
+        });
+      }
     });
 
     // weekends
@@ -320,28 +369,43 @@
         const days = weekendDays(f, S).filter(d => L.dutyOn(pid, d));
         const core = days.filter(isCore);
         if (!days.length) rep.fullOff.push(pid);
-        else if (!core.length) { rep.coreOnly.push(pid); add('info', 'weekend-fri', `${name(pid)} worked last weekend: has Sat–Sun off but is on duty ${days.map(label).join(', ')}`, { personId: pid, date: days[0] }, S.wWeekendFri); }
-        else { rep.notGiven.push(pid); add('warn', 'weekend', `${name(pid)} worked last weekend but is on duty ${days.map(label).join(', ')}`, { personId: pid, date: core[0] }, S.wWeekendCore * core.length + (days.length - core.length) * S.wWeekendFri); }
+        else if (!core.length) { rep.coreOnly.push(pid); add('warn', 'weekend', `${name(pid)} was on duty last weekend and should have Fri–Sun off, but is on duty ${days.map(label).join(', ')} because of a shortage`, { personId: pid, date: days[0] }, S.wWeekendFri); }
+        else { rep.notGiven.push(pid); add('warn', 'weekend', `${name(pid)} was on duty last weekend and should have Fri–Sun off, but is on duty ${days.map(label).join(', ')} because of a shortage`, { personId: pid, date: core[0] }, S.wWeekendCore * core.length + (days.length - core.length) * S.wWeekendFri); }
       });
       weekendReport.push(rep);
     });
 
-    // fairness spread within rank group (people available most of the period and in at least one pool)
+    // Rank-group figures are for the summary. The score equalises (this roster + last fortnight)
+    // across eligible people, and spreads each person over the posts they can stand.
     const groups = {};
+    const loads = [];
     ctx.people.forEach(p => {
       if (!(p.posts || []).length) return;
       const availDays = ctx.dates.filter(d => !ctx.avail[d][p.id]).length;
       if (availDays < ctx.dates.length / 2) return;
       const g = rankGroup(p.rank); (groups[g] = groups[g] || []).push(counts[p.id].total);
+      const load = counts[p.id].total + (ctx.priorCount[p.id] || 0);
+      loads.push(load);
+      const posts = p.posts;
+      if (posts.length > 1) {
+        const ns = posts.map(id => (counts[p.id].posts[id] || 0) + ((ctx.priorPost[p.id] || {})[id] || 0));
+        const pMean = ns.reduce((a, b) => a + b, 0) / ns.length;
+        ns.forEach(n => { score += S.wPostRepeat * (n - pMean) * (n - pMean); });
+      }
     });
     const fairness = {};
     Object.keys(groups).forEach(g => {
       const arr = groups[g]; const mean = arr.reduce((a, b) => a + b, 0) / arr.length;
       fairness[g] = { mean: Math.round(mean * 100) / 100, min: Math.min(...arr), max: Math.max(...arr) };
-      arr.forEach(x => { score += S.wSpread * (x - mean) * (x - mean); });
     });
+    let balance = null;
+    if (loads.length) {
+      const mean = loads.reduce((a, b) => a + b, 0) / loads.length;
+      balance = { mean: Math.round(mean * 100) / 100, min: Math.min(...loads), max: Math.max(...loads) };
+      loads.forEach(x => { score += S.wSpread * (x - mean) * (x - mean); });
+    }
 
-    return { warnings, counts, score, weekendReport, fairness };
+    return { warnings, counts, score, weekendReport, fairness, balance, priorCount: ctx.priorCount };
   }
 
   // local improvement: try replacing / swapping unpinned cells while the score improves
