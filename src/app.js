@@ -8,8 +8,8 @@
     dataPath: async () => 'browser localStorage',
     saveFile: async ({ content, defaultName }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content])); a.download = defaultName; a.click(); return defaultName; },
     openFile: async () => null,
-    getVersion: async () => '1.2.0',
-    getUpdateStatus: async () => ({ state: 'idle', current: '1.2.0', message: '' }),
+    getVersion: async () => '1.3.0',
+    getUpdateStatus: async () => ({ state: 'idle', current: '1.3.0', message: '' }),
     checkForUpdates: async () => ({ state: 'error', message: 'could not check for updates' }),
     installUpdate: async () => ({ ok: false }),
     onUpdateStatus: () => function () {}
@@ -211,6 +211,12 @@
     h += '</table>';
     const fr = Object.keys(res.fairness).map(g => `${G.GROUP_LABEL[g] || g}: avg ${res.fairness[g].mean} (min ${res.fairness[g].min}, max ${res.fairness[g].max})`).join('<br>');
     h += `<p class="hint">${fr}</p>`;
+    if (res.departmentReport && res.departmentReport.length) {
+      h += '<h3>Departments by day</h3>';
+      res.departmentReport.forEach(r => {
+        h += `<p class="hint"><b>${esc(G.label(r.date))}:</b> ${r.represented.length ? r.represented.map(esc).join(', ') : '—'}</p>`;
+      });
+    }
     res.weekendReport.forEach(r => {
       const nm = (ids) => ids.map(id => { const p = person(id); return p ? esc(shortName(p)) : id; }).join(', ') || '—';
       h += `<h3>Weekend ${esc(G.label(r.fri))}</h3><p class="hint"><b>Full Fri–Sun off:</b> ${nm(r.fullOff)}<br><b>Sat–Sun off only:</b> ${nm(r.coreOnly)}<br><b>Could not get weekend:</b> ${nm(r.notGiven)}</p>`;
@@ -477,7 +483,7 @@
       <button class="danger" data-del="1">Delete post</button></div>`).join('');
     const S = state.settings;
     $('#rules').innerHTML = `
-      <p class="rule-note"><b>24-hour duties (hard rule).</b> Moran Gate, Moran Admin Block, CSOC and DC/CCTV are 24-hour. Anyone on one of these on day D is off <b>every</b> post on day D+1, including when day D is in saved history. Forensic is a day duty: the same person may do Forensic on day D and Moran Gate or Moran Admin Block on day D+1. Nobody is put on two posts the same day. If a slot cannot be filled without breaking a rule, it is left empty and marked. Each day, where possible, at least one person from every department is on Moran Gate or Moran Admin Block. A blank department is ignored. If a department cannot be covered, that day is flagged by name.</p>
+      <p class="rule-note"><b>24-hour duties (hard rule).</b> Moran Gate, Moran Admin Block, CSOC and DC/CCTV are 24-hour. Anyone on one of these on day D is off <b>every</b> post on day D+1, including when day D is in saved history. Forensic is a day duty: the same person may do Forensic on day D and Moran Gate or Moran Admin Block on day D+1. Nobody is put on two posts the same day. If a slot cannot be filled without breaking a rule, it is left empty and marked. Each day, posts are filled one person per department, rotating which department goes first. A department gets a second person only after every department with someone eligible has one. People with no department are Unassigned and go last. The summary lists who is represented each day.</p>
       <label><input type="checkbox" data-s="weekendIncludesFriday"${S.weekendIncludesFriday ? ' checked' : ''}> Weekend is Friday, Saturday and Sunday (untick for Saturday–Sunday only)</label>
       <label><input type="checkbox" data-s="avoidBackToBack"${S.avoidBackToBack ? ' checked' : ''}> Also avoid two days running after a day duty such as Forensic (does not override the 24-hour rest day)</label>
       <details><summary>Advanced weights</summary>

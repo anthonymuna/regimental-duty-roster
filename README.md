@@ -6,10 +6,10 @@ and produces a fair roster that you can edit, print and export to CSV (Excel).
 
 ## Run on Windows (no install)
 
-**Option A – single file:** double-click `RegimentalDutyRoster-1.2.0-portable.exe`.
+**Option A – single file:** double-click `RegimentalDutyRoster-1.3.0-portable.exe`.
 It unpacks itself each time it starts, so the first window can take 5–10 seconds.
 
-**Option B – faster start (this is the build that can update itself):** unzip `RegimentalDutyRoster-1.2.0-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
+**Option B – faster start (this is the build that can update itself):** unzip `RegimentalDutyRoster-1.3.0-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
 folder and double-click `Regimental Duty Roster.exe`. Right-click it → *Send to → Desktop (create shortcut)* for a desktop icon.
 
 The app is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info → Run anyway** (once).
@@ -18,19 +18,20 @@ Your data is saved automatically to `%APPDATA%\Regimental Duty Roster\roster-dat
 *Posts & rules* tab). Use *Backup data (JSON)* there to keep a copy or move it to another PC. Installing an update
 replaces the program folder only. That data file is not touched.
 
-The header shows the version (v1.2.0) and **Check for updates**. On launch, and when you click that button, the app
+The header shows the version (v1.3.0) and **Check for updates**. On launch, and when you click that button, the app
 asks GitHub for the latest release of `anthonymuna/regimental-duty-roster` (`https://api.github.com/repos/anthonymuna/regimental-duty-roster/releases/latest`, no token).
 The status line reads checking, up to date, update available vX, downloading with a percent, or ready. **Install & restart**
 downloads are already in a temp folder by then: a helper waits until this app exits, copies the new unzipped `win32-x64` build
-over this folder, and starts it again. v1.1.0 has no updater, so install the v1.2.0 zip by hand once. Later versions update
-themselves. If the computer is offline or the release cannot be read, the status is **could not check for updates**. The
+over this folder, and starts it again. v1.1.0 has no updater, so that install was by hand. From v1.2.0 the app downloads
+`RegimentalDutyRoster-<version>-win32-x64.zip` and installs it. If the computer is offline or the release cannot be read, the status is **could not check for updates**. The
 single-file portable exe does not replace itself this way.
 
 ## How to use
 
 1. **Personnel** – add, edit or remove people (service number optional, rank, name, department). Tick the posts each person can stand.
    Untick *Active* to keep someone on file without allocating them (Ndungu and Langat start inactive). Department is optional
-   free text; the box lists departments you have already typed. People with no department are left out of the department rule.
+   free text; the box lists departments you have already typed. People with no department count as Unassigned and are
+   used only after every named department has had a turn. The roster warns with their names.
 2. **Availability** – add Leave / Pass / Sick Off / Off with From–To dates. People are never allocated on those dates.
 3. **Last weekend** – on the Roster screen (and on the Last weekend tab) every person is listed. Ticks start from whoever
    was on any post on Fri–Sun in saved history, and you can change them. Ticked people get Fri–Sun off where there are
@@ -61,7 +62,7 @@ Hard rules (never broken by the generator):
 * Nobody on Leave / Pass / Sick Off / Off.
 * Pinned cells are kept. A pin that breaks a hard rule is shown in red.
 * If nobody can fill a slot without breaking a hard rule, the slot is left empty and flagged with the reason. The generator does not break the rule to fill it.
-* **Departments.** On each day, at least one person from every department should be on Moran Gate or Moran Admin Block. The generator does this when the other hard rules allow it. If a department cannot be covered (leave, off, rest day, or nobody in that department can stand Gate or Admin), the day is flagged with the department's name. A blank department is ignored.
+* **Department round-robin.** Each day the posts are filled one person per department, cycling through the departments. The starting department moves on by one day so the same department is not always first. A department gets a second person only after every department that still has someone eligible has one. Inside a department the person with the fewest duties (this roster plus the previous 14 days), then the least of that post, is chosen. People with no department are the Unassigned group and go last. The summary lists which departments are on duty each day. A warning names a department that had someone available but nobody on duty, and a department that got two people while another eligible department had none.
 
 Soft rules (followed where staffing allows, otherwise reported as warnings):
 

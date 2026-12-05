@@ -27,7 +27,7 @@
     wSecondWeekendDay: 250,
     wComposition: 300,   // rank-group preference for a slot not met
     wUnfilled: 5000,
-    wDepartment: 3500,   // missing department on Gate or Admin that day
+    wDepartment: 8000,   // a department got a second person while another eligible department had none
     wHard: 20000,
     wSpread: 60,         // final scoring: squared deviation from the shared duty total
     historyWindowDays: 14 // earlier duties counted when balancing (previous fortnight)
@@ -241,10 +241,6 @@
       const carried = (ctx.priorCount[p.id] || 0) + count[p.id];
       const postCarried = ((ctx.priorPost[p.id] || {})[post.id] || 0) + (postCount[p.id][post.id] || 0);
       let c = S.wFair * carried + S.wPostRepeat * postCarried;
-      if (post.id === 'gate' || post.id === 'admin') {
-        const dept = String(p.department || '').trim();
-        if (dept && !(deptCovered[d] && deptCovered[d].has(dept))) c -= S.wDepartment;
-      }
       const prev = dutyOn(p.id, addDays(d, -1)), next = dutyOn(p.id, addDays(d, 1));
       if (b2bConflict(ctx, post, prev)) c += S.wBackToBack;
       if (b2bConflict(ctx, post, next)) c += S.wBackToBack;
@@ -258,29 +254,76 @@
       return c;
     }
 
-    for (const d of ctx.dates) {
+    const UNASSIGNED = 'Unassigned';
+    function deptKey(p) {
+      const name = String((p && p.department) || '').trim();
+      return name || UNASSIGNED;
+    }
+    const namedDepts = [];
+    ctx.people.forEach(p => {
+      const k = deptKey(p);
+      if (k !== UNASSIGNED && namedDepts.indexOf(k) < 0) namedDepts.push(k);
+    });
+    namedDepts.sort((a, b) => a.localeCompare(b));
+    const postOrder = { gate: 0, admin: 1, csoc: 2, dc: 3, forensic: 4 };
+
+    for (let dayIndex = 0; dayIndex < ctx.dates.length; dayIndex++) {
+      const d = ctx.dates[dayIndex];
       const open = [];
       ctx.posts.forEach(post => { const arr = A[d][post.id]; if (arr) arr.forEach((x, i) => { if (!x) open.push({ post, i }); }); });
+      const start = namedDepts.length ? dayIndex % namedDepts.length : 0;
+      const rotation = namedDepts.slice(start).concat(namedDepts.slice(0, start));
+      const onDutyCount = {};
+      Object.keys(dayOf[d] || {}).forEach(pid => {
+        const person = ctx.byId[pid];
+        if (!person) return;
+        const k = deptKey(person);
+        onDutyCount[k] = (onDutyCount[k] || 0) + 1;
+      });
+      function members(dept) { return ctx.people.filter(p => deptKey(p) === dept); }
+      function canTake(p, slot) {
+        if (dayOf[d][p.id]) return false;
+        if (!(p.posts || []).includes(slot.post.id)) return false;
+        if (ctx.avail[d][p.id]) return false;
+        if (restConflict(ctx, dutyOn, p.id, d, slot.post)) return false;
+        return true;
+      }
+      function deptCanFill(dept) { return members(dept).some(p => open.some(s => canTake(p, s))); }
+      let cursor = 0;
       while (open.length) {
-        let best = null;
-        for (let k = 0; k < open.length; k++) {
-          const s = open[k];
-          const cands = [];
-          for (const p of ctx.people) {
-            if (dayOf[d][p.id]) continue; // already on a post this day
-            if (!(p.posts || []).includes(s.post.id)) continue;
-            if (ctx.avail[d][p.id]) continue;
-            if (restConflict(ctx, dutyOn, p.id, d, s.post)) continue; // 24-hour rest day
-            cands.push({ p, c: cost(p, s.post, s.i, d) + rng() * noise + rng() * 0.01 });
+        const namedEligible = rotation.filter(deptCanFill);
+        let chosen = null;
+        if (namedEligible.length) {
+          let minC = Infinity;
+          namedEligible.forEach(dept => { const n = onDutyCount[dept] || 0; if (n < minC) minC = n; });
+          for (let k = 0; k < rotation.length; k++) {
+            const dept = rotation[(cursor + k) % rotation.length];
+            if (namedEligible.indexOf(dept) >= 0 && (onDutyCount[dept] || 0) === minC) {
+              chosen = dept;
+              cursor = (rotation.indexOf(dept) + 1) % rotation.length;
+              break;
+            }
           }
-          const good = cands.filter(x => x.c < S.wBackToBack * 0.9).length;
-          const key = good * 1000 + cands.length;
-          if (!best || key < best.key || (key === best.key && rng() < 0.5)) best = { k, s, cands, key };
+        } else if (deptCanFill(UNASSIGNED)) chosen = UNASSIGNED;
+        if (!chosen) break;
+        const pool = members(chosen);
+        let best = null;
+        for (let si = 0; si < open.length; si++) {
+          const s = open[si];
+          let bestP = null, bestC = Infinity;
+          for (const p of pool) {
+            if (!canTake(p, s)) continue;
+            const c = cost(p, s.post, s.i, d) + rng() * (noise ? 0.01 : 0);
+            if (c < bestC) { bestC = c; bestP = p; }
+          }
+          if (!bestP) continue;
+          const ord = ((postOrder[s.post.id] != null ? postOrder[s.post.id] : 9) * 10) + s.i;
+          if (!best || bestC < best.c - 1e-9 || (Math.abs(bestC - best.c) <= 1e-9 && ord < best.ord)) best = { s, p: bestP, c: bestC, ord, si };
         }
-        open.splice(best.k, 1);
-        if (!best.cands.length) continue;
-        best.cands.sort((a, b) => a.c - b.c);
-        place(d, best.s.post.id, best.s.i, best.cands[0].p.id);
+        if (!best) break;
+        place(d, best.s.post.id, best.s.i, best.p.id);
+        onDutyCount[chosen] = (onDutyCount[chosen] || 0) + 1;
+        open.splice(best.si, 1);
       }
     }
     return A;
@@ -293,11 +336,14 @@
     const S = ctx.S;
     const L = makeLookup(ctx, A);
     const warnings = [];
+    const departmentReport = [];
     const postById = {}; ctx.posts.forEach(p => { postById[p.id] = p; });
     let score = 0;
     const counts = {}; ctx.personnel.forEach(p => { counts[p.id] = { total: 0, posts: {}, weekend: 0, dates: [] }; });
     const name = id => displayName(ctx.byId[id]) || id;
     const add = (level, type, msg, extra, w) => { warnings.push(Object.assign({ level, type, msg }, extra || {})); score += w || 0; };
+    const noDept = ctx.people.filter(p => !String(p.department || '').trim() && (p.posts || []).length);
+    if (noDept.length) add('warn', 'unassigned', 'No department set (used only after every department has had a turn): ' + noDept.map(p => name(p.id)).join(', '), {}, 0);
 
     ctx.dates.forEach(d => {
       const day = A[d] || {};
@@ -340,22 +386,29 @@
           }
         });
       });
-      const regimentalOpen = ctx.posts.some(post => (post.id === 'gate' || post.id === 'admin') && postActiveOn(post, d));
-      if (regimentalOpen) {
-        const covered = new Set();
-        ctx.posts.forEach(post => {
-          if (post.id !== 'gate' && post.id !== 'admin') return;
-          ((day[post.id]) || []).forEach(pid => {
-            const dept = String(((ctx.byId[pid] || {}).department) || '').trim();
-            if (dept) covered.add(dept);
-          });
-        });
-        const depts = new Set();
-        ctx.people.forEach(p => { const dept = String(p.department || '').trim(); if (dept) depts.add(dept); });
-        depts.forEach(dept => {
-          if (!covered.has(dept)) add('warn', 'department', `${label(d)}: nobody from ${dept} is on Moran Gate or Moran Admin Block`, { date: d, department: dept }, S.wDepartment);
-        });
-      }
+      const tally = {};
+      const could = {};
+      function keyOf(p) { const n = String((p && p.department) || '').trim(); return n || 'Unassigned'; }
+      ctx.people.forEach(p => {
+        const k = keyOf(p);
+        const able = ctx.posts.some(post => post.slots > 0 && postActiveOn(post, d) && (p.posts || []).includes(post.id) && !ctx.avail[d][p.id] && !restConflict(ctx, L.dutyOn, p.id, d, post));
+        if (able) could[k] = true;
+      });
+      Object.keys(day).forEach(postId => (day[postId] || []).forEach(pid => {
+        if (!pid) return;
+        const k = keyOf(ctx.byId[pid]);
+        tally[k] = (tally[k] || 0) + 1;
+      }));
+      const named = Object.keys(could).filter(k => k !== 'Unassigned').sort((a, b) => a.localeCompare(b));
+      const missing = named.filter(k => could[k] && !tally[k]);
+      const doubled = Object.keys(tally).filter(k => tally[k] >= 2);
+      const represented = Object.keys(tally).sort((a, b) => a.localeCompare(b)).map(k => k + ' (' + tally[k] + ')');
+      departmentReport.push({ date: d, represented, missing, doubled });
+      if (doubled.length && missing.length) {
+        add('warn', 'department', `${label(d)}: ${doubled.map(k => k + ' has ' + tally[k]).join(', ')} on duty while ${missing.join(', ')} had eligible people and nobody on duty`, { date: d, department: missing[0] }, S.wDepartment);
+      } else missing.forEach(dept => {
+        add('warn', 'department', `${label(d)}: ${dept} had people available but nobody from that department is on duty`, { date: d, department: dept }, S.wDepartment);
+      });
     });
 
     // weekends
@@ -405,7 +458,7 @@
       loads.forEach(x => { score += S.wSpread * (x - mean) * (x - mean); });
     }
 
-    return { warnings, counts, score, weekendReport, fairness, balance, priorCount: ctx.priorCount };
+    return { warnings, counts, score, weekendReport, fairness, balance, priorCount: ctx.priorCount, departmentReport };
   }
 
   // local improvement: try replacing / swapping unpinned cells while the score improves

@@ -356,7 +356,7 @@ function tiny(extra) {
   assert(!res.warnings.some(w => w.type === 'department' && w.department === ''), 'blank department was required');
 }
 
-// If a department is all off, name that department and day instead of breaking another rule.
+// A department with nobody available is not accused of missing the round. One that could work is named.
 {
   const input = tiny({
     endDate: '2026-12-01',
@@ -372,10 +372,92 @@ function tiny(extra) {
     settings: fast
   });
   const res = G.generate(input);
-  const hit = res.warnings.find(w => w.type === 'department' && w.department === 'Signals');
-  assert(hit && hit.date === '2026-12-01' && /Signals/.test(hit.msg), hit && hit.msg);
-  assert(!res.warnings.some(w => w.type === 'department' && w.department === 'Transport'), 'Transport was covered');
+  assert(!res.warnings.some(w => w.type === 'department' && /Signals/.test(w.msg)), 'Signals had nobody available');
+  assert(res.departmentReport[0].represented.some(s => s.indexOf('Transport') === 0), res.departmentReport[0].represented.join(','));
   assert.strictEqual(res.warnings.filter(w => w.level === 'error').length, 0);
+}
+
+// Round-robin: one person from each department before any department gets a second, rotating the start each day.
+{
+  function member(id, name, dept) { return { id, rank: 'Sgt', name, posts: ['gate', 'admin', 'csoc'], active: true, department: dept }; }
+  const people = [member('a1', 'Ann', 'Alpha'), member('a2', 'Amy', 'Alpha'), member('b', 'Ben', 'Bravo'), member('c', 'Cara', 'Charlie')];
+  const posts = [
+    { id: 'gate', name: 'Moran Gate', slots: 2, days: ALL_DAYS, composition: ['sgt', 'sgt'] },
+    { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS, composition: ['sgt'] },
+    { id: 'csoc', name: 'CSOC', slots: 1, days: ALL_DAYS }
+  ];
+  const quiet = Object.assign({}, fast, { polishPasses: 0, polishTop: 1, noise: 0, avoidBackToBack: false });
+  const day = G.generate(tiny({
+    endDate: '2026-12-01', posts, personnel: people, settings: quiet
+  }));
+  const counts = {};
+  ['gate', 'admin', 'csoc'].forEach(post => (day.assignments['2026-12-01'][post] || []).forEach(id => {
+    if (!id) return;
+    const dept = people.find(p => p.id === id).department;
+    counts[dept] = (counts[dept] || 0) + 1;
+  }));
+  const nums = ['Alpha', 'Bravo', 'Charlie'].map(d => counts[d] || 0).sort((a, b) => a - b);
+  assert.deepStrictEqual(nums, [1, 1, 2], 'not one-then-second: ' + JSON.stringify(counts));
+  assert.strictEqual(counts.Alpha, 2, 'Alpha should take the extra on the first day');
+  assert(!day.warnings.some(w => w.type === 'department' && /has 2/.test(w.msg)));
+
+  const watch = [{ id: 'watch', name: 'Watch', slots: 1, days: ALL_DAYS, twentyFourHour: false, allowBackToBack: true }];
+  const pair = [
+    { id: 'a', rank: 'Sgt', name: 'Ann', posts: ['watch'], active: true, department: 'Alpha' },
+    { id: 'b', rank: 'Sgt', name: 'Ben', posts: ['watch'], active: true, department: 'Bravo' }
+  ];
+  const two = G.generate(tiny({
+    startDate: '2026-12-07', endDate: '2026-12-08', posts: watch, personnel: pair, settings: quiet
+  }));
+  assert.strictEqual(two.assignments['2026-12-07'].watch[0], 'a', 'day 0 should start with Alpha');
+  assert.strictEqual(two.assignments['2026-12-08'].watch[0], 'b', 'day 1 should start with Bravo');
+}
+
+// No department is its own group, used only after named departments, and listed in a warning.
+{
+  function member(id, name, dept, posts) { return { id, rank: 'Sgt', name, posts: posts || ['gate', 'admin'], active: true, department: dept }; }
+  const people = [member('a', 'Ann', 'Alpha'), member('b', 'Ben', 'Bravo'), member('u', 'Uma', '')];
+  const res = G.generate(tiny({
+    endDate: '2026-12-01',
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 1, days: ALL_DAYS },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS }
+    ],
+    personnel: people,
+    settings: Object.assign({}, fast, { polishPasses: 0, polishTop: 1, noise: 0 })
+  }));
+  const ids = [res.assignments['2026-12-01'].gate[0], res.assignments['2026-12-01'].admin[0]];
+  assert(ids.indexOf('u') < 0, 'unassigned used before both departments');
+  assert(ids.indexOf('a') >= 0 && ids.indexOf('b') >= 0);
+  const listed = res.warnings.find(w => w.type === 'unassigned');
+  assert(listed && /Uma/.test(listed.msg), listed && listed.msg);
+  const three = G.generate(tiny({
+    endDate: '2026-12-01',
+    posts: [
+      { id: 'gate', name: 'Moran Gate', slots: 2, days: ALL_DAYS },
+      { id: 'admin', name: 'Moran Admin Block', slots: 1, days: ALL_DAYS }
+    ],
+    personnel: people,
+    settings: Object.assign({}, fast, { polishPasses: 0, polishTop: 1, noise: 0 })
+  }));
+  const all = []['concat'](three.assignments['2026-12-01'].gate, three.assignments['2026-12-01'].admin);
+  assert(all.indexOf('u') >= 0, 'unassigned not used after departments');
+}
+
+// Inside a department, the person with fewer recent duties is chosen.
+{
+  const res = G.generate(tiny({
+    endDate: '2026-12-07',
+    startDate: '2026-12-07',
+    posts: [{ id: 'watch', name: 'Watch', slots: 1, days: ALL_DAYS, twentyFourHour: false }],
+    personnel: [
+      { id: 'busy', rank: 'Sgt', name: 'Busy', posts: ['watch'], active: true, department: 'Alpha' },
+      { id: 'fresh', rank: 'Sgt', name: 'Fresh', posts: ['watch'], active: true, department: 'Alpha' }
+    ],
+    history: { '2026-12-04': { watch: ['busy'] }, '2026-12-05': { watch: ['busy'] }, '2026-12-06': { watch: ['busy'] } },
+    settings: Object.assign({}, fast, { polishPasses: 0, polishTop: 1, noise: 0, avoidBackToBack: false })
+  }));
+  assert.strictEqual(res.assignments['2026-12-07'].watch[0], 'fresh');
 }
 
 // v1.1.0 data keeps its people, history and current roster, gains saved rosters, and blank departments.
