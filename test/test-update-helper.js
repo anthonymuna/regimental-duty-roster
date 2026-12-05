@@ -54,7 +54,7 @@ if (process.platform === 'win32') {
   const result = path.join(work, 'update-result.json');
   const scriptPath = path.join(work, 'helper.ps1');
   fs.writeFileSync(scriptPath, H.buildHelperScript({
-    appPid: 4294967294,
+    appPid: 2147483646,
     sourceDir: src,
     destDir: dest,
     exeName: 'relaunch.cmd',
