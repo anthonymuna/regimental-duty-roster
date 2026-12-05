@@ -8,8 +8,8 @@
     dataPath: async () => 'browser localStorage',
     saveFile: async ({ content, defaultName }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content])); a.download = defaultName; a.click(); return defaultName; },
     openFile: async () => null,
-    getVersion: async () => '1.3.1',
-    getUpdateStatus: async () => ({ state: 'idle', current: '1.3.1', message: '' }),
+    getVersion: async () => '1.3.2',
+    getUpdateStatus: async () => ({ state: 'idle', current: '1.3.2', message: '' }),
     checkForUpdates: async () => ({ state: 'error', message: 'could not check for updates' }),
     installUpdate: async () => ({ ok: false }),
     onUpdateStatus: () => function () {}
@@ -21,6 +21,7 @@
   let state = null;
   let lastResult = null;
   let historySelection = null;
+  let importPreview = null;
 
   // ---------- persistence ----------
   let saveTimer = null;
@@ -340,6 +341,130 @@
   if (histCsv) histCsv.addEventListener('click', () => { const r = selectedRoster(); if (!r) return toast('Select a roster'); exportAssignments(r.assignments || {}, r.start, r.end); });
   if (histPrint) histPrint.addEventListener('click', () => { const r = selectedRoster(); if (!r) return toast('Select a roster'); printAssignments(r.assignments || {}, r.start, r.end); });
 
+  function lookupImportPerson(id, prepared) {
+    return state.personnel.find(p => p.id === id) || (prepared.unknown || []).find(p => p.id === id) || null;
+  }
+  function showImportDialog(prepared) {
+    importPreview = prepared;
+    const range = $('#import-range');
+    if (range) range.textContent = G.label(prepared.start) + ' – ' + G.label(prepared.end) + ' (' + prepared.dates.length + (prepared.dates.length === 1 ? ' day, ' : ' days, ') + prepared.rowCount + ' rows). Rule breaches are listed below. The roster is still saved.';
+    const errEl = $('#import-errors');
+    if (errEl) errEl.innerHTML = prepared.errors.length ? '<ul class="warns">' + prepared.errors.map(m => `<li class="warn">${esc(m)}</li>`).join('') + '</ul>' : '';
+    const warnEl = $('#import-warnings');
+    if (warnEl) {
+      let html = prepared.warnings.length
+        ? '<h3>Rule breaches in this file</h3><ul class="warns">' + prepared.warnings.map(w => `<li class="warn">${esc(w.msg)}</li>`).join('') + '</ul>'
+        : '<p class="ok">No rule breaches in this file.</p>';
+      if (prepared.overlapDates.length) html += '<p class="hint"><b>Already saved:</b> ' + prepared.overlapDates.map(d => esc(G.label(d))).join(', ') + '. Saving replaces those dates.</p>';
+      warnEl.innerHTML = html;
+    }
+    const postById = {};
+    state.posts.forEach(p => { postById[p.id] = p; });
+    let rows = '';
+    let lastDate = '';
+    prepared.dates.forEach(d => {
+      const day = prepared.assignments[d] || {};
+      const ids = state.posts.map(p => p.id).concat(Object.keys(day).filter(id => !state.posts.some(p => p.id === id)));
+      ids.forEach(postId => {
+        const post = postById[postId] || { id: postId, name: postId };
+        (day[postId] || []).forEach(pid => {
+          const p = lookupImportPerson(pid, prepared) || {};
+          const neu = String(pid).indexOf('pending:') === 0;
+          rows += `<tr><td>${lastDate === d ? '' : esc(G.label(d))}</td><td>${esc(post.name)}</td><td>${esc(p.svc || '')}</td><td>${esc(p.rank || '')}</td><td>${esc(p.name || pid)}${neu ? ' (new)' : ''}</td></tr>`;
+          lastDate = d;
+        });
+      });
+    });
+    const table = $('#import-table');
+    if (table) table.innerHTML = '<tr><th>Date</th><th>Post</th><th>Service no</th><th>Rank</th><th>Name</th></tr>' + rows;
+    const unk = $('#import-unknown');
+    const addLabel = $('#import-add-label');
+    if (!prepared.unknown.length) {
+      if (unk) unk.innerHTML = '<p class="hint">Everyone in the file is already in personnel.</p>';
+      if (addLabel) addLabel.hidden = true;
+    } else {
+      if (unk) unk.innerHTML = '<h3>Not in personnel yet</h3><ul>' + prepared.unknown.map(p => {
+        const postNames = (p.posts || []).map(id => (postById[id] && postById[id].name) || id).join(', ');
+        return '<li>' + esc([p.svc, p.rank, p.name].filter(Boolean).join(' ')) + ' — ' + esc(postNames || 'no post') + '</li>';
+      }).join('') + '</ul><p class="hint">CSOC and DC/CCTV are ticked when this file shows the person on that post. Any other post they stood is ticked too. Department is left blank. Rank, posts and department can be edited later on Personnel.</p>';
+      if (addLabel) addLabel.hidden = false;
+      const box = $('#import-add-people'); if (box) box.checked = true;
+    }
+    const dlg = $('#import-dialog');
+    if (dlg) dlg.hidden = false;
+  }
+  function hideImport() { const dlg = $('#import-dialog'); if (dlg) dlg.hidden = true; importPreview = null; }
+  async function chooseImport() {
+    if (!state) return toast('Still loading');
+    if (!window.RosterCsv) return toast('Import is not available');
+    const txt = await api.openFile({ filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (txt == null || txt === '') return;
+    let prepared;
+    try { prepared = RosterCsv.prepareImport(txt, state, { ranks: G.RANKS }); }
+    catch (e) { toast('Could not read that CSV'); return; }
+    if (!prepared.ok) return toast((prepared.errors && prepared.errors[0]) || 'Could not read that CSV');
+    document.querySelector('nav button[data-tab="history"]').click();
+    showImportDialog(prepared);
+  }
+  function confirmImport() {
+    const prepared = importPreview;
+    if (!prepared) return;
+    const add = !prepared.unknown.length || $('#import-add-people').checked;
+    if (prepared.overlapDates.length) {
+      const n = prepared.overlapDates.length;
+      const span = G.label(prepared.overlapDates[0]) + (n > 1 ? ' to ' + G.label(prepared.overlapDates[n - 1]) : '');
+      if (!confirm('Replace saved duties on ' + n + (n === 1 ? ' date (' : ' dates (') + span + ')? The imported roster is kept even where it breaks a rule.')) return;
+    }
+    if (hasDuty(state.current.assignments)) rememberRoster({ start: state.current.start, end: state.current.end, assignments: state.current.assignments });
+    const result = RosterCsv.commitImport(state, prepared, { addUnknown: add, idFactory: () => uid('p') });
+    if (!result.ok) return toast(result.message);
+    const len = Math.max(1, Math.min(62, G.dateRange(state.current.start, state.current.end).length || 8));
+    if (result.nextStart) {
+      state.current.start = result.nextStart;
+      state.current.end = G.addDays(result.nextStart, len - 1);
+      state.current.assignments = {};
+      state.current.pins = {};
+    }
+    historySelection = result.roster.id;
+    save();
+    hideImport();
+    renderAll();
+    toast('Imported ' + G.label(result.roster.start) + ' – ' + G.label(result.roster.end) + '. Next roster starts ' + G.label(result.nextStart) + '.');
+  }
+  function generateNext() {
+    if (!state) return toast('Still loading');
+    const next = window.RosterCsv && RosterCsv.nextStart(state);
+    if (!next) return toast('No saved or imported duty yet');
+    if (hasDuty(state.current.assignments)) rememberRoster({ start: state.current.start, end: state.current.end, assignments: state.current.assignments });
+    const len = Math.max(1, Math.min(62, G.dateRange(state.current.start, state.current.end).length || 8));
+    state.current.start = next;
+    state.current.end = G.addDays(next, len - 1);
+    state.current.assignments = {};
+    state.current.pins = {};
+    save();
+    document.querySelector('nav button[data-tab="roster"]').click();
+    generate();
+  }
+  async function exportRosterCsv(assignments, start, end) {
+    if (!window.RosterCsv) return toast('Export is not available');
+    const content = RosterCsv.toCsv(assignments, state.personnel, state.posts);
+    const f = await api.saveFile({ content: content, defaultName: 'duty-roster_' + start + '_to_' + end + '.csv', filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (f) toast('Saved ' + f);
+  }
+  const importBtn = $('#btn-import-roster'), histImport = $('#btn-history-import');
+  if (importBtn) importBtn.addEventListener('click', chooseImport);
+  if (histImport) histImport.addEventListener('click', chooseImport);
+  const importCancel = $('#import-cancel'), importConfirm = $('#import-confirm');
+  if (importCancel) importCancel.addEventListener('click', hideImport);
+  if (importConfirm) importConfirm.addEventListener('click', confirmImport);
+  const exportRows = $('#btn-export-rows');
+  if (exportRows) exportRows.addEventListener('click', () => { if (!readPeriod()) return; exportRosterCsv(ensureGrid(), state.current.start, state.current.end); });
+  const histExportRows = $('#btn-history-export-rows');
+  if (histExportRows) histExportRows.addEventListener('click', () => { const r = selectedRoster(); if (!r) return toast('Select a roster'); exportRosterCsv(r.assignments || {}, r.start, r.end); });
+  const nextBtn = $('#btn-next-roster'), nextHist = $('#btn-next-from-history');
+  if (nextBtn) nextBtn.addEventListener('click', generateNext);
+  if (nextHist) nextHist.addEventListener('click', generateNext);
+
   // ---------- availability ----------
   function renderStatus() {
     const ppl = sortedPeople(state.personnel);
@@ -536,7 +661,8 @@
     const listEl = $('#history-list'); if (!listEl) return;
     const list = (state.savedRosters || []).slice().sort((a, b) => String(b.start || '').localeCompare(String(a.start || '')) || String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
     if (!historySelection || !list.some(r => r.id === historySelection)) historySelection = list.length ? list[0].id : null;
-    listEl.innerHTML = list.length ? list.map(r => `<button type="button" class="history-item${r.id === historySelection ? ' active' : ''}" data-id="${esc(r.id)}"><b>${esc(G.label(r.start))} – ${esc(G.label(r.end))}</b><span>${r.savedAt ? esc(String(r.savedAt).slice(0, 16).replace('T', ' ')) : 'From earlier data'}</span></button>`).join('') : '<p class="hint">No previous rosters yet. Generate a roster or click Save roster.</p>';
+    const whenOf = (r) => r.savedAt ? String(r.savedAt).slice(0, 16).replace('T', ' ') : '';
+    listEl.innerHTML = list.length ? list.map(r => `<button type="button" class="history-item${r.id === historySelection ? ' active' : ''}" data-id="${esc(r.id)}"><b>${esc(G.label(r.start))} – ${esc(G.label(r.end))}</b><span>${esc(r.source === 'import' ? ('Imported' + (whenOf(r) ? ' ' + whenOf(r) : '')) : (whenOf(r) || 'From earlier data'))}</span></button>`).join('') : '<p class="hint">No previous rosters yet. Generate a roster, click Save roster, or import a CSV.</p>';
     const roster = selectedRoster();
     const table = $('#history-table'), counts = $('#history-counts');
     if (!roster) { if (table) table.innerHTML = ''; if (counts) counts.innerHTML = ''; return; }

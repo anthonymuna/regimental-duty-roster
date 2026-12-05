@@ -6,10 +6,10 @@ and produces a fair roster that you can edit, print and export to CSV (Excel).
 
 ## Run on Windows (no install)
 
-**Option A – single file:** double-click `RegimentalDutyRoster-1.3.1-portable.exe`.
+**Option A – single file:** double-click `RegimentalDutyRoster-1.3.2-portable.exe`.
 It unpacks itself each time it starts, so the first window can take 5–10 seconds.
 
-**Option B – faster start (this is the build that can update itself):** unzip `RegimentalDutyRoster-1.3.1-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
+**Option B – faster start (this is the build that can update itself):** unzip `RegimentalDutyRoster-1.3.2-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
 folder and double-click `Regimental Duty Roster.exe`. Right-click it → *Send to → Desktop (create shortcut)* for a desktop icon.
 
 The app is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info → Run anyway** (once).
@@ -18,13 +18,14 @@ Your data is saved automatically to `%APPDATA%\Regimental Duty Roster\roster-dat
 *Posts & rules* tab). Use *Backup data (JSON)* there to keep a copy or move it to another PC. Installing an update
 replaces the program folder only. That data file is not touched.
 
-The header shows the version (v1.3.1) and **Check for updates**. On launch, and when you click that button, the app
+The header shows the version (v1.3.2) and **Check for updates**. On launch, and when you click that button, the app
 asks GitHub for the latest release of `anthonymuna/regimental-duty-roster` (`https://api.github.com/repos/anthonymuna/regimental-duty-roster/releases/latest`, no token).
 The status line reads checking, up to date, update available vX, downloading with a percent, or ready. **Install & restart**
 downloads are already in a temp folder by then: a helper waits until this app exits, copies the new unzipped `win32-x64` build
 over this folder, and starts it again. The helper is started outside the app, then this process quits. It writes
 `%APPDATA%\Regimental Duty Roster\update.log`, and the header shows **Last update: success** or **failed (see log)**.
-v1.3.0's Install & restart closed the app without copying files, so it cannot install v1.3.1. Unzip v1.3.1 by hand once.
+v1.3.1 is the first build whose Install & restart copies the new files and opens the app again. If you already run that zip, **Check for updates** installs v1.3.2.
+v1.3.0 and earlier still close without copying files, so unzip v1.3.2 by hand once if you are on one of those.
 From then on the app downloads `RegimentalDutyRoster-<version>-win32-x64.zip`. If the computer is offline or the release cannot be read, the status is **could not check for updates**. The
 single-file portable exe does not replace itself this way.
 
@@ -48,8 +49,20 @@ single-file portable exe does not replace itself this way.
    * **Save roster** keeps this roster under **Previous rosters** with its dates. Older rosters stay. Generating again also keeps
      the previous one. Open **Previous rosters** to view a past roster read-only, then print or export it.
    * Saving updates the day-by-day record used for the 24-hour rest day and for last-weekend ticks. It does not delete older snapshots.
-   * **Export CSV** (opens in Excel) and **Print** (A4 landscape, with signature lines; choose "Microsoft Print to PDF" for a PDF).
-5. **Posts & rules** – rename posts, change slots per day, active days (Forensic is Mon–Fri), rank preference per slot
+   * **Export roster to CSV** writes one row per person: `date,post,service_no,rank,name`. **Export grid** is the one-row-per-day sheet for Excel. **Print** is A4 landscape, with signature lines (choose "Microsoft Print to PDF" for a PDF).
+   * **Generate next roster** sets From to the day after the last saved or imported duty, keeps the same number of days, and generates.
+5. **Import a worked roster** – **Import roster** in the header, or on Previous rosters. The first line of the file must be exactly `date,post,service_no,rank,name`. Dates are `YYYY-MM-DD`. Posts are Moran Gate, Moran Admin Block, CSOC, DC/CCTV or Forensic (Gate, Admin and DC are accepted; spacing and capital letters do not matter). The preview shows the date range, a table by day, and anyone not already in personnel. Match is by service number first, then by rank and name. You can add those people as Available with a blank department: their rank comes from the file, and CSOC or DC/CCTV is ticked when they stood that post (any other post they stood is ticked too). You can edit them later. Saving replaces duties already stored on those dates, after you confirm. The roster is kept even when it breaks a rule; those breaches are listed (for example a 24-hour duty followed by any duty the next day). It then counts for the 24-hour rest day, for last-weekend ticks (people on Fri–Sun of the latest weekend in the file), and for fairness over the previous 14 days.
+
+   ```
+   date,post,service_no,rank,name
+   2026-12-04,Moran Gate,41001,Sgt,Ada Okonkwo
+   2026-12-04,Admin,41004,Sgt,Dan Ibekwe
+   2026-12-04,CSOC,41005,Sgt,Eve Kamau
+   2026-12-05,Forensic,41006,Sgt,Gina Mensah
+   ```
+
+   The names above are an example only. They are not people in the starting data.
+6. **Posts & rules** – rename posts, change slots per day, active days (Forensic is Mon–Fri), rank preference per slot
    (Gate = `sgt,sgt,cpl`), add new posts. The rules note states the 24-hour rest day. Weekend = Fri–Sun (or Sat–Sun).
    A separate soft option avoids two days running after a day duty such as Forensic.
 
@@ -96,12 +109,13 @@ via `signAndEditExecutable: false`).
 * `main.js` – window, saving/loading the JSON data file, save/open dialogs, update check (IPC)
 * `preload.js` – safe bridge between window and main process
 * `src/generator.js` – allocation engine + rule checker (also used by the tests)
+* `src/roster-csv.js` – import and export of a worked roster as `date,post,service_no,rank,name`
 * `src/migrate.js` – opens a v1.1.0 data file without dropping people, history, or the current roster
 * `src/update-core.js` – compares versions and picks the win32-x64 zip from a GitHub release
 * `src/updates.js` – downloads that zip and, after Install & restart, swaps the unzipped app folder
 * `src/seed.js` – starting personnel, pools, statuses, last-weekend list, pins for the 01–08/12/2026 roster
 * `src/index.html`, `src/styles.css`, `src/app.js` – user interface
-* `test/test-generator.js`, `test/test-updates.js` – headless tests
+* `test/test-generator.js`, `test/test-updates.js`, `test/test-roster-csv.js` – headless tests (the CSV tests use fictional names only)
 
 ## Automatic Windows builds (GitHub)
 

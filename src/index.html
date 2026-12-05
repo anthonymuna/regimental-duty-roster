@@ -17,8 +17,9 @@
     <button data-tab="weekend">Last weekend</button>
     <button data-tab="posts">Posts &amp; rules</button>
   </nav>
+  <button type="button" id="btn-import-roster" class="header-btn">Import roster</button>
   <div class="update-box">
-    <span id="app-version" class="ver">v1.3.1</span>
+    <span id="app-version" class="ver">v1.3.2</span>
     <span id="update-status"></span>
     <span id="update-last"></span>
     <button type="button" id="btn-check-updates">Check for updates</button>
@@ -38,10 +39,12 @@
       <button id="btn-clear-all">Clear all</button>
       <span class="sep"></span>
       <button id="btn-history" title="Keep this roster in Previous rosters. Older rosters stay.">Save roster</button>
-      <button id="btn-csv">Export CSV</button>
+      <button id="btn-next-roster" title="Set From to the day after the last saved or imported duty, then generate">Generate next roster</button>
+      <button id="btn-export-rows" title="One row per person: date,post,service_no,rank,name">Export roster to CSV</button>
+      <button id="btn-csv" title="One row per day, for Excel">Export grid</button>
       <button id="btn-print">Print</button>
     </div>
-    <p class="hint">Pick a name in any cell to fix it (📌 pinned). <b>Generate</b> keeps pinned cells and fills the rest. Click 📌 to unpin. Red = rule broken (two posts in one day, any duty the day after a 24-hour post, leave, or wrong pool). Amber = warning. A dashed cell was left empty because filling it would break a rule — the reason is in the warning list.</p>
+    <p class="hint">Pick a name in any cell to fix it (📌 pinned). <b>Generate</b> keeps pinned cells and fills the rest. Click 📌 to unpin. Red = rule broken (two posts in one day, any duty the day after a 24-hour post, leave, or wrong pool). Amber = warning. A dashed cell was left empty because filling it would break a rule — the reason is in the warning list. <b>Generate next roster</b> sets From to the day after the last saved or imported duty. <b>Export roster to CSV</b> uses the same columns as Import roster.</p>
     <details class="weekend-panel" open>
       <summary>Who was on duty last weekend</summary>
       <p class="hint" id="wk-panel-label"></p>
@@ -60,13 +63,16 @@
 
   <section id="tab-history" class="tab">
     <h2>Previous rosters</h2>
-    <p class="hint">Each generated or saved roster is kept with its dates. Saving another one does not remove older rosters. Rule checks use the latest duties stored for each date.</p>
+    <p class="hint">Each generated, saved or imported roster is kept with its dates. Import reads a CSV whose first line is exactly <code>date,post,service_no,rank,name</code>. An import replaces duties already stored on those same dates. Rule checks, last-weekend ticks and the 14-day balance use the latest duty stored for each date.</p>
     <div class="history-layout">
       <div id="history-list"></div>
       <div class="history-view">
         <div class="toolbar">
-          <button type="button" id="btn-history-csv">Export CSV</button>
+          <button type="button" id="btn-history-import">Import roster</button>
+          <button type="button" id="btn-history-export-rows">Export roster to CSV</button>
+          <button type="button" id="btn-history-csv">Export grid</button>
           <button type="button" id="btn-history-print">Print</button>
+          <button type="button" id="btn-next-from-history">Generate next roster</button>
         </div>
         <div class="roster-wrap"><table id="history-table" class="grid"></table></div>
         <div id="history-counts"></div>
@@ -126,12 +132,28 @@
   </section>
 </main>
 
+<div id="import-dialog" class="modal no-print" hidden>
+  <div class="modal-card" role="dialog" aria-labelledby="import-title">
+    <h2 id="import-title">Import roster</h2>
+    <p id="import-range" class="hint"></p>
+    <div id="import-errors"></div>
+    <div id="import-warnings"></div>
+    <div class="roster-wrap import-table-wrap"><table id="import-table" class="list"></table></div>
+    <div id="import-unknown"></div>
+    <label id="import-add-label"><input type="checkbox" id="import-add-people" checked> Add these people as Available, with a blank department</label>
+    <div class="toolbar">
+      <button type="button" id="import-confirm" class="primary">Save into history</button>
+      <button type="button" id="import-cancel">Cancel</button>
+    </div>
+  </div>
+</div>
 <div id="print-area"></div>
 <div id="toast"></div>
 
 <script src="generator.js"></script>
 <script src="seed.js"></script>
 <script src="migrate.js"></script>
+<script src="roster-csv.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

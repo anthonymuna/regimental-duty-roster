@@ -78,12 +78,18 @@
     const byId = {}; personnel.forEach(p => { byId[p.id] = p; });
     const people = personnel.filter(p => p.active !== false);
     const statuses = input.statuses || [];
-    // history: { date: { postId: [pid,...] } } -> histDay[date][pid] = postId
+    // history: { date: { postId: [personId,...] } } -> histDay[date][personId] = postId
+    // Two posts the same day are joined with "|", so a 24-hour post is not hidden by the other one.
     const histDay = {};
     const history = input.history || {};
     Object.keys(history).forEach(d => {
       histDay[d] = {};
-      Object.keys(history[d] || {}).forEach(pid => { (history[d][pid] || []).forEach(x => { if (x) histDay[d][x] = pid; }); });
+      Object.keys(history[d] || {}).forEach(postId => {
+        (history[d][postId] || []).forEach(personId => {
+          if (!personId) return;
+          histDay[d][personId] = histDay[d][personId] ? histDay[d][personId] + '|' + postId : postId;
+        });
+      });
     });
     let firstFri = null;
     for (const d of dates) { const f = weekendStart(d, S); if (f) { firstFri = f; break; } }
@@ -102,9 +108,10 @@
         if (d < from || d > until) return;
         Object.keys(histDay[d]).forEach(pid => {
           if (priorCount[pid] == null) return;
-          priorCount[pid]++;
-          const postId = String(histDay[d][pid]).split('|')[0];
-          priorPost[pid][postId] = (priorPost[pid][postId] || 0) + 1;
+          String(histDay[d][pid]).split('|').filter(Boolean).forEach(postId => {
+            priorCount[pid]++;
+            priorPost[pid][postId] = (priorPost[pid][postId] || 0) + 1;
+          });
         });
       });
     }

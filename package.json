@@ -1,14 +1,14 @@
 {
   "name": "duty-roster",
   "productName": "Regimental Duty Roster",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Lightweight regimental guard duty allocation (Gate, Admin Block, CSOC, DC/CCTV, Forensic)",
   "main": "main.js",
   "author": "Anthony Muna",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
-    "test": "node test/test-generator.js && node test/test-updates.js && node test/test-update-helper.js",
+    "test": "node test/test-generator.js && node test/test-updates.js && node test/test-update-helper.js && node test/test-roster-csv.js",
     "dist": "electron-builder --win portable --x64",
     "pack:zip": "electron-packager . RegimentalDutyRoster --platform=win32 --arch=x64 --out=pack-out --overwrite --prune=true --ignore=^/test --ignore=^/pack-out"
   },
