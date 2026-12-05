@@ -12,6 +12,7 @@ const http = require('http');
 const { spawn } = require('child_process');
 const { app, dialog } = require('electron');
 const core = require('./update-core');
+const helper = require('./update-helper');
 
 const UA = 'RegimentalDutyRoster';
 
@@ -29,7 +30,9 @@ function createUpdater(getWindow) {
     return status;
   }
 
-  function getStatus() { return Object.assign({ current: app.getVersion() }, status); }
+  function getStatus() {
+    return Object.assign({ current: app.getVersion(), lastUpdate: readLastResult() }, status);
+  }
 
   function request(url, onData, redirects) {
     return new Promise((resolve, reject) => {
@@ -74,23 +77,20 @@ function createUpdater(getWindow) {
     });
   }
 
-  function findAppRoot(dir, depth) {
-    if (!dir || depth > 4) return null;
-    let names = [];
-    try { names = fs.readdirSync(dir); } catch (e) { return null; }
-    if (names.some(n => n.toLowerCase() === 'resources')) return dir;
-    for (const name of names) {
-      const p = path.join(dir, name);
-      let st; try { st = fs.statSync(p); } catch (e) { continue; }
-      if (st.isDirectory()) {
-        const hit = findAppRoot(p, depth + 1);
-        if (hit) return hit;
-      }
-    }
-    return null;
+  function userDataDir() {
+    try { return app.getPath('userData'); } catch (e) { return path.join(os.homedir(), 'AppData', 'Roaming', 'Regimental Duty Roster'); }
   }
-
-  function psQuote(s) { return "'" + String(s).replace(/'/g, "''") + "'"; }
+  function logPath() { return path.join(userDataDir(), 'update.log'); }
+  function resultPath() { return path.join(userDataDir(), 'update-result.json'); }
+  function appendLog(line) {
+    try {
+      fs.mkdirSync(userDataDir(), { recursive: true });
+      fs.appendFileSync(logPath(), new Date().toISOString() + ' ' + line + '\n');
+    } catch (e) { /* logging must not break an update */ }
+  }
+  function readLastResult() {
+    try { return JSON.parse(fs.readFileSync(resultPath(), 'utf8')); } catch (e) { return null; }
+  }
 
   async function checkForUpdates() {
     if (busy) return getStatus();
@@ -114,19 +114,23 @@ function createUpdater(getWindow) {
       });
       const extractDir = path.join(work, 'extract');
       fs.mkdirSync(extractDir);
+      appendLog('download ' + zipPath);
       await new Promise((resolve, reject) => {
-        const ps = spawn('powershell.exe', ['-NoProfile', '-Command',
-          'Expand-Archive -LiteralPath ' + psQuote(zipPath) + ' -DestinationPath ' + psQuote(extractDir) + ' -Force'],
+        const ps = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+          'Expand-Archive -LiteralPath ' + helper.psQuote(zipPath) + ' -DestinationPath ' + helper.psQuote(extractDir) + ' -Force'],
           { windowsHide: true });
         ps.on('error', reject);
         ps.on('exit', code => code === 0 ? resolve() : reject(new Error('extract ' + code)));
       });
-      const sourceDir = findAppRoot(extractDir, 0);
+      const exeName = path.basename(process.execPath);
+      const sourceDir = helper.findInstallRoot(extractDir, exeName, 0);
+      appendLog('extract ' + extractDir + ' -> ' + (sourceDir || 'not found'));
       if (!sourceDir) throw new Error('layout');
-      ready = { version: latest, sourceDir, exeName: path.basename(process.execPath) };
+      ready = { version: latest, sourceDir, exeName, zipPath };
       return publish({ state: 'ready', latest, percent: 100, message: 'Ready — restart to install' });
     } catch (e) {
       ready = null;
+      appendLog('check failed ' + (e && e.message ? e.message : e));
       return publish({ state: 'error', message: core.CHECK_FAILED });
     } finally {
       busy = false;
@@ -149,31 +153,36 @@ function createUpdater(getWindow) {
     });
     if (choice.response !== 0) return { ok: false, cancelled: true };
     const dest = path.dirname(process.execPath);
-    const log = path.join(os.tmpdir(), 'roster-update-log.txt');
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      '$pidToWait = ' + Number(process.pid),
-      '$src = ' + psQuote(ready.sourceDir),
-      '$dest = ' + psQuote(dest),
-      '$exe = ' + psQuote(ready.exeName),
-      '$log = ' + psQuote(log),
-      'function Log($m) { Add-Content -LiteralPath $log -Value ((Get-Date -Format o) + " " + $m) }',
-      'try {',
-      '  while (Get-Process -Id $pidToWait -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }',
-      '  Start-Sleep -Seconds 1',
-      '  & robocopy $src $dest /E /R:10 /W:1 /NFL /NDL /NJH /NJS | Out-Null',
-      '  if ($LASTEXITCODE -ge 8) { throw "robocopy $LASTEXITCODE" }',
-      '  Start-Process -FilePath (Join-Path $dest $exe)',
-      "  Log 'relaunched'",
-      '} catch { Log $_.Exception.Message }'
-    ].join('\r\n');
+    const script = helper.buildHelperScript({
+      appPid: process.pid,
+      sourceDir: ready.sourceDir,
+      destDir: dest,
+      exeName: ready.exeName,
+      logPath: logPath(),
+      resultPath: resultPath()
+    });
     const scriptPath = path.join(os.tmpdir(), 'roster-update-' + process.pid + '.ps1');
     fs.writeFileSync(scriptPath, script, 'utf8');
-    const child = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath], {
-      detached: true, stdio: 'ignore', windowsHide: true
-    });
-    child.unref();
-    setImmediate(() => app.quit());
+    appendLog('helper script ' + scriptPath);
+    appendLog('source ' + ready.sourceDir);
+    appendLog('dest ' + dest);
+    const launch = helper.wmiLaunchCommand(scriptPath);
+    appendLog('starting helper outside this process');
+    try {
+      await new Promise((resolve, reject) => {
+        const child = spawn(launch.file, launch.args, { windowsHide: true });
+        child.on('error', reject);
+        child.on('exit', code => code === 0 ? resolve() : reject(new Error('helper launch exit ' + code)));
+      });
+    } catch (e) {
+      appendLog('helper launch failed ' + e.message);
+      return { ok: false, message: 'Could not start the update helper. See update.log' };
+    }
+    appendLog('helper is running; quitting so it can copy files');
+    try {
+      fs.writeFileSync(resultPath(), JSON.stringify({ ok: false, pending: true, message: 'helper started', at: new Date().toISOString() }));
+    } catch (e) { /* the helper overwrites this */ }
+    setTimeout(() => app.quit(), 400);
     return { ok: true };
   }
 

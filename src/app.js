@@ -8,8 +8,8 @@
     dataPath: async () => 'browser localStorage',
     saveFile: async ({ content, defaultName }) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([content])); a.download = defaultName; a.click(); return defaultName; },
     openFile: async () => null,
-    getVersion: async () => '1.3.0',
-    getUpdateStatus: async () => ({ state: 'idle', current: '1.3.0', message: '' }),
+    getVersion: async () => '1.3.1',
+    getUpdateStatus: async () => ({ state: 'idle', current: '1.3.1', message: '' }),
     checkForUpdates: async () => ({ state: 'error', message: 'could not check for updates' }),
     installUpdate: async () => ({ ok: false }),
     onUpdateStatus: () => function () {}
@@ -574,6 +574,11 @@
       error: s.message || 'could not check for updates'
     }[s.state];
     if (statusEl && text != null) statusEl.textContent = text;
+    const lastEl = $('#update-last');
+    if (lastEl) {
+      if (s.lastUpdate && s.lastUpdate.at) lastEl.textContent = 'Last update: ' + (s.lastUpdate.ok ? 'success' : 'failed') + ' (see log)';
+      else lastEl.textContent = '';
+    }
     if (checkBtn) checkBtn.disabled = s.state === 'checking' || s.state === 'downloading';
     if (installBtn) installBtn.hidden = s.state !== 'ready';
   }
@@ -589,7 +594,7 @@
   });
   if (api.onUpdateStatus) api.onUpdateStatus(showUpdateStatus);
   if (api.getVersion) api.getVersion().then(v => { const verEl = $('#app-version'); if (verEl && v) verEl.textContent = 'v' + String(v).replace(/^v/i, ''); }).catch(() => {});
-  if (api.getUpdateStatus) api.getUpdateStatus().then(s => { if (s && s.state && s.state !== 'idle') showUpdateStatus(s); }).catch(() => {});
+  if (api.getUpdateStatus) api.getUpdateStatus().then(s => { if (s) showUpdateStatus(s); }).catch(() => {});
 
   // headless smoke-test hook (used by ROSTER_SMOKE_TEST)
   window.__smoke = () => {

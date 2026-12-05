@@ -1,22 +1,22 @@
-## Regimental Duty Roster v1.3.0
+## Regimental Duty Roster v1.3.1
 
-**Download one of these (Assets below):**
+**Install this zip by hand.** v1.2.0 and v1.3.0 cannot install it for you.
 
-- `RegimentalDutyRoster-1.3.0-win32-x64.zip` – unzip to a folder (e.g. `C:\DutyRoster`) and double-click `Regimental Duty Roster.exe`. This is the file the in-app updater installs.
-- `RegimentalDutyRoster-1.3.0-portable.exe` – single file. It does not replace itself.
+**Download:**
+
+- `RegimentalDutyRoster-1.3.1-win32-x64.zip` – unzip over your current folder, or into a new folder, and double-click `Regimental Duty Roster.exe`. This is the file later updates install.
+- `RegimentalDutyRoster-1.3.1-portable.exe` – single file. It does not replace itself.
 
 The app is not code-signed, so Windows may show **"Windows protected your PC"**: click **More info → Run anyway** (only the first time).
 
-If you already run the v1.2.0 zip, **Check for updates** (also run at launch) reads `https://api.github.com/repos/anthonymuna/regimental-duty-roster/releases/latest` and downloads `RegimentalDutyRoster-1.3.0-win32-x64.zip`. **Install & restart** replaces the program folder only. Your roster file in `%APPDATA%` is not changed.
+### Why the v1.3.0 updater cannot install this
+
+On v1.3.0, Install & restart started the copy-and-relaunch script as a child of the app. Quitting then killed that script before it copied any files and before it started the new copy. Reopening the app still showed v1.2.0. The same helper is in v1.3.0, so it still will not replace the folder with v1.3.1. Unzip v1.3.1 yourself once.
+
+### What v1.3.1 fixes
+
+The helper is started with WMI, outside the app, and the app quits only after that process exists. The script waits until this process is gone and the exe is not locked, then copies the new folder (retrying) and relaunches with `start "" "<exe>"`. If the copy fails, it starts the existing app again. Each step is appended to `%APPDATA%\Regimental Duty Roster\update.log`. The next launch shows **Last update: success** or **Last update: failed (see log)**.
+
+Your roster file in `%APPDATA%` is not changed.
 
 To ship an update, bump version in package.json and push to main.
-
-### Department round-robin
-
-Each day the roster fills Moran Gate (2 sergeants and 1 corporal), Moran Admin Block (a sergeant), CSOC, DC/CCTV, and Forensic on weekdays by taking one person from each department in turn. The department that goes first changes every day. A department gets a second person only after every department with someone eligible already has one. Within a department, the person with the fewest duties in this period and the previous 14 days is chosen, then the person who has done that post least.
-
-People with no department are treated as **Unassigned** and used only after the named departments. The roster lists those people in a warning. Each day the summary shows which departments are represented. It warns when a department had someone available but nobody on duty, and when a department got two people while another eligible department had none.
-
-Hard rules are unchanged: 24-hour Gate, Admin, CSOC and DC mean no duty the next day; Forensic may be followed by Gate or Admin; nobody holds two posts the same day; CSOC and DC pools stay as set on each person; leave, pass, sick off and off are excluded; people ticked for last weekend get Friday–Sunday off where staffing allows; duty totals stay as even as those rules allow.
-
-Data is saved to `%APPDATA%\Regimental Duty Roster\roster-data.json`.

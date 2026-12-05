@@ -6,10 +6,10 @@ and produces a fair roster that you can edit, print and export to CSV (Excel).
 
 ## Run on Windows (no install)
 
-**Option A – single file:** double-click `RegimentalDutyRoster-1.3.0-portable.exe`.
+**Option A – single file:** double-click `RegimentalDutyRoster-1.3.1-portable.exe`.
 It unpacks itself each time it starts, so the first window can take 5–10 seconds.
 
-**Option B – faster start (this is the build that can update itself):** unzip `RegimentalDutyRoster-1.3.0-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
+**Option B – faster start (this is the build that can update itself):** unzip `RegimentalDutyRoster-1.3.1-win32-x64.zip` to a folder (e.g. `C:\DutyRoster`), open the
 folder and double-click `Regimental Duty Roster.exe`. Right-click it → *Send to → Desktop (create shortcut)* for a desktop icon.
 
 The app is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Click **More info → Run anyway** (once).
@@ -18,12 +18,14 @@ Your data is saved automatically to `%APPDATA%\Regimental Duty Roster\roster-dat
 *Posts & rules* tab). Use *Backup data (JSON)* there to keep a copy or move it to another PC. Installing an update
 replaces the program folder only. That data file is not touched.
 
-The header shows the version (v1.3.0) and **Check for updates**. On launch, and when you click that button, the app
+The header shows the version (v1.3.1) and **Check for updates**. On launch, and when you click that button, the app
 asks GitHub for the latest release of `anthonymuna/regimental-duty-roster` (`https://api.github.com/repos/anthonymuna/regimental-duty-roster/releases/latest`, no token).
 The status line reads checking, up to date, update available vX, downloading with a percent, or ready. **Install & restart**
 downloads are already in a temp folder by then: a helper waits until this app exits, copies the new unzipped `win32-x64` build
-over this folder, and starts it again. v1.1.0 has no updater, so that install was by hand. From v1.2.0 the app downloads
-`RegimentalDutyRoster-<version>-win32-x64.zip` and installs it. If the computer is offline or the release cannot be read, the status is **could not check for updates**. The
+over this folder, and starts it again. The helper is started outside the app, then this process quits. It writes
+`%APPDATA%\Regimental Duty Roster\update.log`, and the header shows **Last update: success** or **failed (see log)**.
+v1.3.0's Install & restart closed the app without copying files, so it cannot install v1.3.1. Unzip v1.3.1 by hand once.
+From then on the app downloads `RegimentalDutyRoster-<version>-win32-x64.zip`. If the computer is offline or the release cannot be read, the status is **could not check for updates**. The
 single-file portable exe does not replace itself this way.
 
 ## How to use
