@@ -49,7 +49,13 @@ function buildHelperScript(opts) {
     '$resultPath = ' + resultPath,
     'function Write-Log([string]$m) {',
     "  $line = (Get-Date -Format o) + ' ' + $m",
+    '  $dir = Split-Path -Parent $logPath',
+    '  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }',
     '  Add-Content -LiteralPath $logPath -Value $line -Encoding utf8',
+    '}',
+    'function Test-PidAlive([int]$procId) {',
+    '  if ($procId -le 0) { return $false }',
+    '  try { return $null -ne (Get-Process -Id $procId -ErrorAction Stop) } catch { return $false }',
     '}',
     'function Write-Result([bool]$ok, [string]$message) {',
     '  $json = @{ ok = $ok; message = $message; at = (Get-Date -Format o) } | ConvertTo-Json -Compress',
@@ -69,9 +75,7 @@ function buildHelperScript(opts) {
     '  Write-Log ("source " + $src)',
     '  Write-Log ("dest " + $dest)',
     '  $deadline = (Get-Date).AddMinutes(3)',
-    '  while ($true) {',
-    '    $still = Get-Process -Id $targetPid -ErrorAction SilentlyContinue',
-    '    if (-not $still) { break }',
+    '  while (Test-PidAlive $targetPid) {',
     '    if ((Get-Date) -gt $deadline) { throw "timed out waiting for pid $targetPid" }',
     '    Start-Sleep -Milliseconds 400',
     '  }',
@@ -117,6 +121,7 @@ function buildHelperScript(opts) {
     '  Write-Log ("error " + $msg)',
     '  try { Write-Result $false $msg } catch { }',
     '  Start-App "after error"',
+    '  exit 1',
     '}'
   ].join('\r\n');
 }

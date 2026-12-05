@@ -65,7 +65,9 @@ if (process.platform === 'win32') {
     timeout: 60000, encoding: 'utf8'
   });
   const logged = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
-  assert.strictEqual(run.status, 0, (run.stdout || '') + (run.stderr || '') + '\n' + logged);
+  const detail = (run.stdout || '') + (run.stderr || '') + '\n' + logged;
+  assert.strictEqual(run.status, 0, detail);
+  assert(fs.existsSync(path.join(dest, 'payload.txt')), 'payload was not copied\n' + detail);
   assert.strictEqual(fs.readFileSync(path.join(dest, 'payload.txt'), 'utf8'), '1.3.1');
   assert.strictEqual(fs.readFileSync(path.join(dest, 'version.txt'), 'utf8'), '1.2.0');
   assert(fs.existsSync(path.join(dest, 'relaunched.txt')), 'relaunch command did not run');
