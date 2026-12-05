@@ -71,7 +71,9 @@ if (process.platform === 'win32') {
   assert.strictEqual(fs.readFileSync(path.join(dest, 'payload.txt'), 'utf8'), '1.3.1');
   assert.strictEqual(fs.readFileSync(path.join(dest, 'version.txt'), 'utf8'), '1.2.0');
   assert(fs.existsSync(path.join(dest, 'relaunched.txt')), 'relaunch command did not run');
-  const outcome = JSON.parse(fs.readFileSync(result, 'utf8'));
+  let resultText = fs.readFileSync(result, 'utf8');
+  if (resultText.charCodeAt(0) === 0xFEFF) resultText = resultText.slice(1);
+  const outcome = JSON.parse(resultText);
   assert.strictEqual(outcome.ok, true, outcome.message);
   assert(logged.includes('helper start'));
   assert(logged.includes('copy ok'));

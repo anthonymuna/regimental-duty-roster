@@ -89,7 +89,11 @@ function createUpdater(getWindow) {
     } catch (e) { /* logging must not break an update */ }
   }
   function readLastResult() {
-    try { return JSON.parse(fs.readFileSync(resultPath(), 'utf8')); } catch (e) { return null; }
+    try {
+      let text = fs.readFileSync(resultPath(), 'utf8');
+      if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+      return JSON.parse(text);
+    } catch (e) { return null; }
   }
 
   async function checkForUpdates() {
